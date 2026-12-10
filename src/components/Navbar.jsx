@@ -49,7 +49,7 @@ export default function Navbar() {
         <div className="flex items-center justify-between h-[70px]">
           
           {/* Logo aur College ka Naam */}
-          <Link to="/" className="flex items-center space-x-2.5 group flex-shrink-0">
+          <Link to="/home" className="flex items-center space-x-2.5 group flex-shrink-0">
             <img src={logoImg} alt="College crest" className="h-10 w-10 rounded-full object-cover border-2 border-teal-700 shadow-sm group-hover:scale-105 transition-transform" />
             <div className="flex flex-col">
               <span className="font-serif font-bold text-emerald-950 text-sm sm:text-base leading-tight group-hover:text-teal-700 transition-colors whitespace-nowrap">
@@ -64,9 +64,9 @@ export default function Navbar() {
           {/* Desktop ke ahem Links */}
           <nav className="hidden lg:flex items-center space-x-1 xl:space-x-1.5 text-xs font-semibold text-slate-700">
             <Link
-              to="/"
+              to="/home"
               className={`px-2 py-2 rounded-lg transition-colors whitespace-nowrap ${
-                location.pathname === '/' ? 'text-teal-700 bg-teal-50' : 'text-slate-700 hover:text-teal-700 hover:bg-slate-50'
+                location.pathname === '/home' ? 'text-teal-700 bg-teal-50' : 'text-slate-700 hover:text-teal-700 hover:bg-slate-50'
               }`}
             >
               {t('home')}
@@ -191,7 +191,7 @@ export default function Navbar() {
                 {language === 'ur' ? 'ابھی اپلائی کریں' : 'Apply Now'}
               </Link>
               <Link
-                to="/#portal-notice"
+                to="/home"
                 className="hidden xl:inline-flex items-center bg-amber-400 hover:bg-amber-500 text-emerald-950 font-bold px-3 py-2.5 rounded-lg shadow-sm transition-colors text-[9px] uppercase tracking-wide whitespace-nowrap"
               >
                 Skip to Home Page <span aria-hidden="true" className="ml-1 text-[12px]">×</span>
@@ -214,7 +214,7 @@ export default function Navbar() {
       {/* Mobile Version Dropdown */}
       {isOpen && (
         <div className="lg:hidden bg-white border-b border-slate-200 px-4 pt-2 pb-6 space-y-2 max-h-[80vh] overflow-y-auto">
-          <Link to="/" onClick={() => setIsOpen(false)} className="block px-3 py-2 rounded-lg text-sm font-medium text-slate-700 hover:bg-teal-50 hover:text-teal-700">
+          <Link to="/home" onClick={() => setIsOpen(false)} className="block px-3 py-2 rounded-lg text-sm font-medium text-slate-700 hover:bg-teal-50 hover:text-teal-700">
             {t('home')}
           </Link>
 

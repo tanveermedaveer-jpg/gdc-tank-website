@@ -10,6 +10,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 
 // Page Imports
 import Home from './pages/Home';
+import NoticeBoard from './pages/NoticeBoard';
 import History from './pages/About/History';
 import Vision from './pages/About/Vision';
 import ProgramDetail from './pages/Academics/ProgramDetail';
@@ -34,6 +35,7 @@ function AppContent() {
   const location = useLocation();
   const isAdminRoute = location.pathname.startsWith('/admin') || location.pathname.startsWith('/login');
   const isPaymentGateway = location.pathname === '/payment-gateway';
+  const isNoticeBoard = location.pathname === '/';
 
   const [darkMode, setDarkMode] = useState(() => {
     return localStorage.getItem('casdct_dark_mode') === 'true';
@@ -54,13 +56,14 @@ function AppContent() {
       {/* News Ticker - Sirf Admin, Login aur Payment Gateway ke ilawa sabhi jagah aayega */}
       {!isAdminRoute && !isPaymentGateway && <NewsTicker />}
 
-      {/* Global Navbar - Har page par sirf ek hi dafa aayega (Payment Gateway has dedicated header) */}
-      {!isAdminRoute && !isPaymentGateway && <Navbar />}
+      {/* The opening notice board stays uncluttered; the college site uses the shared navigation. */}
+      {!isAdminRoute && !isPaymentGateway && !isNoticeBoard && <Navbar />}
 
       {/* Main Content Area */}
       <main className="flex-grow flex flex-col">
         <Routes>
-          <Route path="/" element={<Home />} />
+          <Route path="/" element={<NoticeBoard />} />
+          <Route path="/home" element={<Home />} />
           <Route path="/about/history" element={<History />} />
           <Route path="/about/vision" element={<Vision />} />
           <Route path="/academics" element={<ProgramDetail />} />
@@ -96,7 +99,7 @@ function AppContent() {
       </main>
 
       {/* Global Footer - Har page par aayega */}
-      {!isAdminRoute && <Footer compact={location.pathname === '/'} />}
+      {!isAdminRoute && <Footer compact={isNoticeBoard} />}
     </div>
   );
 }

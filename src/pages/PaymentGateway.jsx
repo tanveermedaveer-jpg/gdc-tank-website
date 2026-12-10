@@ -201,7 +201,7 @@ export default function PaymentGateway() {
           <div className="flex items-center justify-between h-18">
             
             {/* College Identity */}
-            <Link to="/" className="flex items-center gap-3 group">
+            <Link to="/home" className="flex items-center gap-3 group">
               <div className="w-10 h-10 rounded-xl bg-teal-500/20 border border-teal-400/40 flex items-center justify-center text-teal-300 font-bold text-lg shadow-inner">
                 <Building className="w-5 h-5 text-amber-300" />
               </div>
@@ -219,7 +219,7 @@ export default function PaymentGateway() {
 
             {/* Desktop Navigation Links */}
             <nav className="hidden md:flex items-center gap-6 text-sm font-semibold">
-              <Link to="/" className="text-slate-200 hover:text-amber-300 transition-colors">
+              <Link to="/home" className="text-slate-200 hover:text-amber-300 transition-colors">
                 {isUrdu ? 'صفحہ اول' : 'Home'}
               </Link>
               <Link to="/apply" className="text-slate-200 hover:text-amber-300 transition-colors">
@@ -262,7 +262,7 @@ export default function PaymentGateway() {
         {/* Mobile Navigation Drawer */}
         {mobileMenuOpen && (
           <div className="md:hidden bg-[#072533] border-t border-teal-800/60 px-4 py-3 space-y-2 text-sm font-semibold">
-            <Link to="/" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-slate-200 hover:text-amber-300">
+            <Link to="/home" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-slate-200 hover:text-amber-300">
               {isUrdu ? 'صفحہ اول' : 'Home'}
             </Link>
             <Link to="/apply" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-slate-200 hover:text-amber-300">

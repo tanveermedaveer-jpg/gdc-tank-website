@@ -32,7 +32,7 @@ export default function Login() {
         
         {/* Back to Home */}
         <div className="mb-6">
-          <Link to="/" className="inline-flex items-center text-xs font-bold text-teal-400 hover:text-teal-300 transition-colors">
+          <Link to="/home" className="inline-flex items-center text-xs font-bold text-teal-400 hover:text-teal-300 transition-colors">
             <ArrowLeft className="w-4 h-4 mr-1" /> Back to Website
           </Link>
         </div>

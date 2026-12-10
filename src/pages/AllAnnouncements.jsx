@@ -37,7 +37,7 @@ export default function AllAnnouncements() {
         
         {/* Back Link */}
         <div className="mb-6">
-          <Link to="/" className="inline-flex items-center text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400 hover:text-teal-800 dark:hover:text-teal-300 transition-colors bg-teal-50 dark:bg-teal-950/60 px-3.5 py-2 rounded-xl border border-teal-100 dark:border-teal-900">
+          <Link to="/home" className="inline-flex items-center text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400 hover:text-teal-800 dark:hover:text-teal-300 transition-colors bg-teal-50 dark:bg-teal-950/60 px-3.5 py-2 rounded-xl border border-teal-100 dark:border-teal-900">
             <ArrowLeft className="w-4 h-4 mr-1.5" /> Back to Home
           </Link>
         </div>

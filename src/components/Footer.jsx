@@ -135,7 +135,7 @@ export default function Footer({ compact = false }) {
           </h4>
           <ul className="space-y-2 text-sm">
             <li>
-              <Link to="/" onClick={handleLinkClick} className="flex items-center hover:text-teal-400 transition-colors group">
+              <Link to="/home" onClick={handleLinkClick} className="flex items-center hover:text-teal-400 transition-colors group">
                 <ChevronRight className="w-3.5 h-3.5 mr-1 text-teal-500 group-hover:translate-x-1 transition-transform" />
                 {t('home') || 'Home'}
               </Link>

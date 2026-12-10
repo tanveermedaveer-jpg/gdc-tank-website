@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
 import ScrollToTop from './components/ScrollToTop';
@@ -30,6 +30,7 @@ import Login from './pages/Login'; // <-- یہ نئی لائن لاگ ان پی�
 // Announcement Pages
 import AnnouncementDetail from './pages/AnnouncementDetail';
 import AllAnnouncements from './pages/AllAnnouncements';
+import { isNoticeDismissed } from './lib/noticeModalSession';
 
 function AppContent() {
   const location = useLocation();
@@ -62,7 +63,7 @@ function AppContent() {
       {/* Main Content Area */}
       <main className="flex-grow flex flex-col">
         <Routes>
-          <Route path="/" element={<NoticeBoard />} />
+          <Route path="/" element={isNoticeDismissed() ? <Navigate to="/home" replace /> : <NoticeBoard />} />
           <Route path="/home" element={<Home />} />
           <Route path="/about/history" element={<History />} />
           <Route path="/about/vision" element={<Vision />} />

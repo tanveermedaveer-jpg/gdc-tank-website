@@ -1,26 +1,18 @@
-const SKIP_HOME_NOTICE_KEY = 'casdct_skip_home_notice_once';
+const NOTICE_DISMISSED_KEY = 'noticeDismissed';
 
-export function markHomepageNoticeSkip() {
+export function markNoticeDismissed() {
   try {
-    sessionStorage.setItem(SKIP_HOME_NOTICE_KEY, 'true');
+    sessionStorage.setItem(NOTICE_DISMISSED_KEY, 'true');
   } catch (error) {
-    console.error('Unable to prepare homepage notice suppression:', error);
+    console.error('Unable to save notice dismissal for this session:', error);
   }
 }
 
-export function shouldSkipHomepageNotice() {
+export function isNoticeDismissed() {
   try {
-    return sessionStorage.getItem(SKIP_HOME_NOTICE_KEY) === 'true';
+    return sessionStorage.getItem(NOTICE_DISMISSED_KEY) === 'true';
   } catch (error) {
-    console.error('Unable to read homepage notice suppression:', error);
+    console.error('Unable to read notice dismissal for this session:', error);
     return false;
-  }
-}
-
-export function clearHomepageNoticeSkip() {
-  try {
-    sessionStorage.removeItem(SKIP_HOME_NOTICE_KEY);
-  } catch (error) {
-    console.error('Unable to clear homepage notice suppression:', error);
   }
 }

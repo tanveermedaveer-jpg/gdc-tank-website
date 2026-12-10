@@ -12,7 +12,8 @@ import {
 } from 'lucide-react';
 import { COLLEGE_PHONE, resolveCollegePhone } from '../lib/contactDetails';
 import { subscribeLocalData } from '../lib/adminApi';
-import { markHomepageNoticeSkip } from '../lib/noticeModalSession';
+import { markNoticeDismissed } from '../lib/noticeModalSession';
+import logoImg from '../assets/logo.jpg';
 import './Home.css';
 
 const guidelines = [
@@ -42,6 +43,24 @@ export default function NoticeBoard() {
 
   return (
     <div className="portal-home">
+      <header className="portal-entry-header">
+        <div className="portal-entry-header-inner">
+          <Link to="/home" onClick={markNoticeDismissed} className="portal-entry-brand">
+            <img src={logoImg} alt="College crest" />
+            <span>
+              <strong>Captain Ashfaq Shaheed</strong>
+              <small>DEGREE COLLEGE, TANK</small>
+            </span>
+          </Link>
+          <div className="portal-entry-actions">
+            <Link to="/apply" className="portal-button portal-button-primary">Apply Now</Link>
+            <Link to="/home" onClick={markNoticeDismissed} className="portal-button portal-button-skip">
+              Skip to Home Page <span aria-hidden="true">×</span>
+            </Link>
+          </div>
+        </div>
+      </header>
+
       <section className="portal-sub-banner" aria-label="Portal notice">
         <div className="portal-sub-banner-inner">
           <Megaphone aria-hidden="true" size={17} />
@@ -83,10 +102,10 @@ export default function NoticeBoard() {
               </div>
 
               <div className="portal-card-actions">
-                <Link to="/apply" onClick={markHomepageNoticeSkip} className="portal-button portal-button-primary">
+                <Link to="/apply" className="portal-button portal-button-primary">
                   Apply Online Now <ArrowRight size={16} aria-hidden="true" />
                 </Link>
-                <Link to="/home" onClick={markHomepageNoticeSkip} className="portal-button portal-button-outline">Continue to Home Page</Link>
+                <Link to="/home" onClick={markNoticeDismissed} className="portal-button portal-button-outline">Continue to Home Page</Link>
               </div>
             </div>
           </article>

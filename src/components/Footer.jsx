@@ -4,7 +4,7 @@ import { Phone, MapPin, ChevronRight, GraduationCap, X } from 'lucide-react';
 import { FaFacebookF, FaXTwitter, FaInstagram } from 'react-icons/fa6';
 import logoImg from '../assets/logo.jpg';
 import { useLanguage } from '../context/LanguageContext';
-import { markHomepageNoticeSkip } from '../lib/noticeModalSession';
+import { markNoticeDismissed } from '../lib/noticeModalSession';
 import {
   COLLEGE_ADDRESS,
   COLLEGE_ADDRESS_URDU,
@@ -36,8 +36,8 @@ export default function Footer({ compact = false }) {
         <div className="portal-footer-inner">
           <p>© 2026 Govt. Captain Ashfaq Shaheed Degree College, Tank <span>|</span> Higher Education Department KP</p>
           <nav aria-label="Footer navigation">
-            <Link to="/home" onClick={markHomepageNoticeSkip}>Continue to Home Page</Link>
-            <Link to="/apply" onClick={markHomepageNoticeSkip}>Apply Online Now</Link>
+            <Link to="/home" onClick={markNoticeDismissed}>Continue to Home Page</Link>
+            <Link to="/apply">Apply Online Now</Link>
             <Link to="/contact">Admissions Helpdesk</Link>
           </nav>
         </div>

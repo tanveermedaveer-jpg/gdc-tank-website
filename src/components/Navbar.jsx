@@ -190,12 +190,14 @@ export default function Navbar() {
               >
                 {language === 'ur' ? 'ابھی اپلائی کریں' : 'Apply Now'}
               </Link>
-              <Link
-                to="/home"
-                className="hidden xl:inline-flex items-center bg-amber-400 hover:bg-amber-500 text-emerald-950 font-bold px-3 py-2.5 rounded-lg shadow-sm transition-colors text-[9px] uppercase tracking-wide whitespace-nowrap"
-              >
-                Skip to Home Page <span aria-hidden="true" className="ml-1 text-[12px]">×</span>
-              </Link>
+              {location.pathname !== '/home' && (
+                <Link
+                  to="/home"
+                  className="hidden xl:inline-flex items-center bg-amber-400 hover:bg-amber-500 text-emerald-950 font-bold px-3 py-2.5 rounded-lg shadow-sm transition-colors text-[9px] uppercase tracking-wide whitespace-nowrap"
+                >
+                  Skip to Home Page <span aria-hidden="true" className="ml-1 text-[12px]">×</span>
+                </Link>
+              )}
             </div>
           </div>
 

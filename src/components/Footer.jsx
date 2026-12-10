@@ -4,6 +4,7 @@ import { Phone, MapPin, ChevronRight, GraduationCap, X } from 'lucide-react';
 import { FaFacebookF, FaXTwitter, FaInstagram } from 'react-icons/fa6';
 import logoImg from '../assets/logo.jpg';
 import { useLanguage } from '../context/LanguageContext';
+import { markHomepageNoticeSkip } from '../lib/noticeModalSession';
 import {
   COLLEGE_ADDRESS,
   COLLEGE_ADDRESS_URDU,
@@ -35,17 +36,10 @@ export default function Footer({ compact = false }) {
         <div className="portal-footer-inner">
           <p>© 2026 Govt. Captain Ashfaq Shaheed Degree College, Tank <span>|</span> Higher Education Department KP</p>
           <nav aria-label="Footer navigation">
-            <Link to="/academics/bs-programs">BS Programs</Link>
-            <Link to="/all-announcements">Merit Lists</Link>
+            <Link to="/home" onClick={markHomepageNoticeSkip}>Continue to Home Page</Link>
+            <Link to="/apply" onClick={markHomepageNoticeSkip}>Apply Online Now</Link>
             <Link to="/contact">Admissions Helpdesk</Link>
-            <Link to="/gallery">Gallery</Link>
-            <Link to="/contact">Contact</Link>
           </nav>
-          <div className="portal-footer-social">
-            <a href="https://www.facebook.com/profile.php?id=61551867236243&mibextid=9R9pXO" target="_blank" rel="noopener noreferrer" aria-label="Facebook"><FaFacebookF /></a>
-            <a href="https://www.instagram.com/gdc_tank" target="_blank" rel="noopener noreferrer" aria-label="Instagram"><FaInstagram /></a>
-            <a href="https://twitter.com/GDC_Tank?t=A1YdUoGVr87oa-AzuwBP5A&s=09" target="_blank" rel="noopener noreferrer" aria-label="X"><FaXTwitter /></a>
-          </div>
         </div>
       </footer>
     );

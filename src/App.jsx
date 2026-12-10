@@ -96,7 +96,7 @@ function AppContent() {
       </main>
 
       {/* Global Footer - Har page par aayega */}
-      {!isAdminRoute && <Footer />}
+      {!isAdminRoute && <Footer compact={location.pathname === '/'} />}
     </div>
   );
 }

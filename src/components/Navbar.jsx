@@ -43,20 +43,20 @@ export default function Navbar() {
   }, [location.pathname]);
 
   return (
-    <header className="sticky top-0 z-50 bg-white shadow-md border-b border-slate-200">
+    <header className="portal-navbar sticky top-0 z-50 bg-white shadow-sm border-b border-slate-200">
       {/* Asal Navigation Bar */}
       <div className="max-w-7xl mx-auto px-2 sm:px-4 lg:px-6">
-        <div className="flex items-center justify-between h-20">
+        <div className="flex items-center justify-between h-[70px]">
           
           {/* Logo aur College ka Naam */}
           <Link to="/" className="flex items-center space-x-2.5 group flex-shrink-0">
-            <img src={logoImg} alt="Logo" className="h-11 w-11 rounded-full object-cover border-2 border-teal-600 shadow-sm group-hover:scale-105 transition-transform" />
+            <img src={logoImg} alt="College crest" className="h-10 w-10 rounded-full object-cover border-2 border-teal-700 shadow-sm group-hover:scale-105 transition-transform" />
             <div className="flex flex-col">
-              <span className="font-serif font-bold text-blue-950 text-sm sm:text-base leading-tight group-hover:text-teal-700 transition-colors whitespace-nowrap">
+              <span className="font-serif font-bold text-emerald-950 text-sm sm:text-base leading-tight group-hover:text-teal-700 transition-colors whitespace-nowrap">
                 {language === 'ur' ? 'کیپٹن اشفاق شہید' : 'Captain Ashfaq Shaheed'}
               </span>
               <span className="text-[10px] sm:text-[11px] font-bold text-teal-700 tracking-wider uppercase whitespace-nowrap">
-                {language === 'ur' ? 'ڈگری کالج، ٹانک' : 'Degree College, Tank'}
+                {language === 'ur' ? 'ڈگری کالج، ٹانک' : 'DEGREE COLLEGE, TANK'}
               </span>
             </div>
           </Link>
@@ -183,12 +183,20 @@ export default function Navbar() {
 
           {/* Dahine taraf Apply Now Button */}
           <div className="hidden lg:flex items-center flex-shrink-0">
-            <Link
-              to="/apply"
-              className="bg-teal-700 hover:bg-teal-800 text-white font-bold px-3.5 py-2.5 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 text-xs uppercase tracking-wider whitespace-nowrap"
-            >
-              {language === 'ur' ? 'ابھی اپلائی کریں' : 'Apply Now'}
-            </Link>
+            <div className="flex items-center gap-2">
+              <Link
+                to="/apply"
+                className="bg-teal-700 hover:bg-teal-800 text-white font-bold px-3.5 py-2.5 rounded-lg shadow-sm hover:shadow-md transition-all duration-200 text-[10px] uppercase tracking-wider whitespace-nowrap"
+              >
+                {language === 'ur' ? 'ابھی اپلائی کریں' : 'Apply Now'}
+              </Link>
+              <Link
+                to="/#portal-notice"
+                className="hidden xl:inline-flex items-center bg-amber-400 hover:bg-amber-500 text-emerald-950 font-bold px-3 py-2.5 rounded-lg shadow-sm transition-colors text-[9px] uppercase tracking-wide whitespace-nowrap"
+              >
+                Skip to Home Page <span aria-hidden="true" className="ml-1 text-[12px]">×</span>
+              </Link>
+            </div>
           </div>
 
           {/* Mobile Menu Button */}

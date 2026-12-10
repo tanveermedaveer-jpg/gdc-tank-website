@@ -1,33 +1,41 @@
 import { useEffect, useState } from 'react';
-import { useLanguage } from '../context/LanguageContext';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { subscribeHomeContent } from '../lib/adminApi';
 
+const defaultAnnouncements = [
+  'Admissions are open for BS 4-Year Degree Programs Session 2026-2027.',
+  'College sports week will start from next Monday.',
+  'Apply Online before deadline.'
+];
+
 export default function NewsTicker() {
-  const { t } = useLanguage();
-  const [announcements, setAnnouncements] = useState([]);
+  const [announcements, setAnnouncements] = useState(defaultAnnouncements);
+  const [reverse, setReverse] = useState(false);
 
   useEffect(() => subscribeHomeContent((content) => {
-    setAnnouncements(Array.isArray(content.tickerAnnouncements) ? content.tickerAnnouncements : []);
+    if (Array.isArray(content.tickerAnnouncements) && content.tickerAnnouncements.length > 0) {
+      setAnnouncements(content.tickerAnnouncements);
+    }
   }, (error) => console.error('Unable to subscribe to shared ticker announcements:', error)), []);
 
-  if (announcements.length === 0) return null;
-
-  const loopList = [...announcements, ...announcements];
+  const tickerText = announcements.join('  •  ');
 
   return (
-    <div className="w-full bg-slate-900 border-b border-slate-800 text-white h-10 flex items-center overflow-hidden select-none z-40 relative">
-      <div className="bg-teal-700 h-full px-4 flex items-center justify-center font-bold text-xs uppercase tracking-widest text-white shadow-lg z-50 flex-shrink-0">
-        📢 {t('home') === 'ہوم' ? 'اعلانات' : t('home') === 'الرئيسية' ? 'الإعلانات' : 'Announcements'}
-      </div>
-      <div className="flex-grow overflow-hidden relative flex items-center h-full bg-slate-950/40">
-        <div className="animate-marquee hover:animate-marquee-paused flex items-center gap-16 pr-16 pl-4">
-          {loopList.map((text, idx) => (
-            <div key={`${idx}-${text}`} className="flex items-center gap-2 whitespace-nowrap text-xs font-medium text-slate-300 dark:text-slate-200">
-              <span className="inline-block w-2 h-2 rounded-full bg-teal-500 flex-shrink-0"></span>
-              <span>{text}</span>
-            </div>
-          ))}
+    <div className="portal-ticker">
+      <div className="portal-ticker-label">Announcements</div>
+      <div className="portal-ticker-window" aria-label="College announcements">
+        <div className={`portal-ticker-track${reverse ? ' portal-ticker-reverse' : ''}`}>
+          <span>{tickerText}</span>
+          <span aria-hidden="true">{tickerText}</span>
         </div>
+      </div>
+      <div className="portal-ticker-controls">
+        <button type="button" aria-label="Scroll announcements left" onClick={() => setReverse(false)}>
+          <ChevronLeft size={14} />
+        </button>
+        <button type="button" aria-label="Scroll announcements right" onClick={() => setReverse(true)}>
+          <ChevronRight size={14} />
+        </button>
       </div>
     </div>
   );

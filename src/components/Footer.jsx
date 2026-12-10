@@ -13,7 +13,7 @@ import {
 } from '../lib/contactDetails';
 import { subscribeLocalData } from '../lib/adminApi';
 
-export default function Footer() {
+export default function Footer({ compact = false }) {
   const { language, setLanguage, t } = useLanguage();
   const currentYear = new Date().getFullYear();
   const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
@@ -28,6 +28,28 @@ export default function Footer() {
       setCollegeAddress(resolveCollegeAddress(settings.address));
     }, (error) => console.error('Unable to load local college contact details:', error));
   }, []);
+
+  if (compact) {
+    return (
+      <footer className="portal-footer">
+        <div className="portal-footer-inner">
+          <p>© 2026 Govt. Captain Ashfaq Shaheed Degree College, Tank <span>|</span> Higher Education Department KP</p>
+          <nav aria-label="Footer navigation">
+            <Link to="/academics/bs-programs">BS Programs</Link>
+            <Link to="/all-announcements">Merit Lists</Link>
+            <Link to="/contact">Admissions Helpdesk</Link>
+            <Link to="/gallery">Gallery</Link>
+            <Link to="/contact">Contact</Link>
+          </nav>
+          <div className="portal-footer-social">
+            <a href="https://www.facebook.com/profile.php?id=61551867236243&mibextid=9R9pXO" target="_blank" rel="noopener noreferrer" aria-label="Facebook"><FaFacebookF /></a>
+            <a href="https://www.instagram.com/gdc_tank" target="_blank" rel="noopener noreferrer" aria-label="Instagram"><FaInstagram /></a>
+            <a href="https://twitter.com/GDC_Tank?t=A1YdUoGVr87oa-AzuwBP5A&s=09" target="_blank" rel="noopener noreferrer" aria-label="X"><FaXTwitter /></a>
+          </div>
+        </div>
+      </footer>
+    );
+  }
 
   // Function to scroll to top smoothly when any link is clicked
   const handleLinkClick = () => {

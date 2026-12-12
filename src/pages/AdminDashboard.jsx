@@ -14,6 +14,8 @@ import {
   MAX_CIRCULAR_SIZE_BYTES,
   adminFileRequest,
   adminRequest,
+  getAdmissionFeeAmount,
+  getLocalFileUrl,
   getAdminSessionUsername,
   signOutAdmin,
   subscribeLocalChanges,
@@ -42,11 +44,107 @@ const getTodayDateValue = () => {
 };
 
 const formatRecordedFeeAmount = (admission) => {
-  const amount = admission.feeAmount ?? admission.paymentAmount ?? admission.amount;
-  if (amount === undefined || amount === null || amount === '' || !Number.isFinite(Number(amount))) {
-    return 'Not recorded';
+  const amount = getAdmissionFeeAmount(admission);
+  return amount === '' ? 'No amount recorded' : `Rs ${Number(amount).toLocaleString()}`;
+};
+
+const hasFeeRecord = (admission) => Boolean(
+  admission.trxId ||
+  admission.feeSlipUrl ||
+  admission.feeSlipPath ||
+  admission.feeSlipName ||
+  getAdmissionFeeAmount(admission) !== ''
+);
+
+const getSessionLabel = (admission) =>
+  admission.session || admission.academicSession || admission.academic_session || 'Session not specified';
+
+const getSafeReceiptUrl = (value) => (
+  typeof value === 'string' &&
+  (/^https?:\/\//i.test(value) ||
+    /^\/(?!\/)/.test(value) ||
+    /^data:(?:application\/pdf|image\/(?:jpeg|png|gif|webp));base64,/i.test(value))
+    ? value
+    : ''
+);
+
+const ADMIN_PAGE_META = {
+  dashboard: {
+    eyebrow: 'Overview',
+    title: 'Dashboard Overview',
+    subtitle: 'Monitor admission activity, payment verification, and key college portal metrics.',
+    icon: LayoutGrid
+  },
+  admissions: {
+    eyebrow: 'Admissions',
+    title: 'Admissions & Merit List',
+    subtitle: 'Review applications, manage merit decisions, and publish verified rankings.',
+    icon: FileText
+  },
+  faculty: {
+    eyebrow: 'People',
+    title: 'Faculty Management',
+    subtitle: 'Maintain faculty profiles, roles, departments, and public contact details.',
+    icon: UserCheck
+  },
+  fee_records: {
+    eyebrow: 'Finance',
+    title: 'Fee Records & Receipts',
+    subtitle: 'Review fee submissions, receipt status, transaction details, and verification.',
+    icon: CreditCard
+  },
+  media_gallery: {
+    eyebrow: 'Media',
+    title: 'Media Gallery Moderation',
+    subtitle: 'Review, organize, and publish college photos and media uploads.',
+    icon: ImageIcon
+  },
+  examination_circulars: {
+    eyebrow: 'Examinations',
+    title: 'Examination / Circulars',
+    subtitle: 'Publish and maintain examination notices, date sheets, and result PDFs.',
+    icon: ClipboardList
+  },
+  notice_board: {
+    eyebrow: 'Public portal',
+    title: 'Entry Notice Board & Ticker',
+    subtitle: 'Update the entry-screen notice, applicant instructions, and announcements.',
+    icon: Megaphone
+  },
+  settings: {
+    eyebrow: 'Configuration',
+    title: 'System & Portal Settings',
+    subtitle: 'Manage college contact details, account access, fees, and portal behavior.',
+    icon: Settings
+  },
+  help: {
+    eyebrow: 'Support',
+    title: 'Help & Admin Support',
+    subtitle: 'Find guidance for common admission, moderation, and export tasks.',
+    icon: HelpCircle
   }
-  return `Rs ${Number(amount).toLocaleString()}`;
+};
+
+const escapeCsvValue = (value) => {
+  const text = String(value ?? '');
+  const safeText = /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
+  return `"${safeText.replaceAll('"', '""')}"`;
+};
+
+const downloadCsv = (filename, headers, rows) => {
+  const csvContent = `\uFEFF${[headers, ...rows]
+    .map(row => row.map(escapeCsvValue).join(','))
+    .join('\r\n')}`;
+  const csvBlob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const downloadUrl = URL.createObjectURL(csvBlob);
+  const link = document.createElement('a');
+  link.href = downloadUrl;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
 };
 
 export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: propSetDarkMode, initialTab }) {
@@ -131,7 +229,9 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
   const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false);
   const [facultyDraft, setFacultyDraft] = useState({});
   const [facultyPhotoFile, setFacultyPhotoFile] = useState(null);
+  const [facultyPhotoPreview, setFacultyPhotoPreview] = useState('');
   const [facultyPhotoName, setFacultyPhotoName] = useState('');
+  const [deletingFacultyId, setDeletingFacultyId] = useState(null);
 
   const [facultyFormError, setFacultyFormError] = useState('');
   const [isSavingFaculty, setIsSavingFaculty] = useState(false);
@@ -167,6 +267,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
   const [circularRefreshKey, setCircularRefreshKey] = useState(0);
   const [isUploadingCircular, setIsUploadingCircular] = useState(false);
   const [deletingCircularId, setDeletingCircularId] = useState(null);
+  const [circularFileUrls, setCircularFileUrls] = useState({});
   const [principalName, setPrincipalName] = useState('');
   const [principalMessage, setPrincipalMessage] = useState('');
   const [principalImage, setPrincipalImage] = useState('');
@@ -187,10 +288,18 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
   const [paymentNotice, setPaymentNotice] = useState('Please transfer the exact application processing fee via EasyPaisa App or *786# to the official college account above. After payment, enter your 11-digit TRX ID and upload a clear screenshot of the payment receipt slip for instant administrative verification.');
   const [isSavingPaymentSettings, setIsSavingPaymentSettings] = useState(false);
   const [paymentSettingsSaved, setPaymentSettingsSaved] = useState(false);
+  const settingsFormRef = useRef(null);
 
   useEffect(() => () => {
     if (adminUploadCloseTimer.current) window.clearTimeout(adminUploadCloseTimer.current);
   }, []);
+
+  useEffect(() => {
+    if (!facultyPhotoFile) return undefined;
+    const previewUrl = URL.createObjectURL(facultyPhotoFile);
+    setFacultyPhotoPreview(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [facultyPhotoFile]);
 
   useEffect(() => subscribeHomeContent((content) => {
     const stats = Array.isArray(content.stats) && content.stats.length === 4
@@ -279,6 +388,26 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
     return () => { isMounted = false; };
   }, [activeTab, circularRefreshKey]);
 
+  useEffect(() => {
+    let isMounted = true;
+    const resolveCircularFiles = async () => {
+      const entries = await Promise.all(circulars.map(async (circular) => {
+        try {
+          const fileUrl = await getLocalFileUrl(
+            circular.public_url || circular.file_url || circular.url || circular.storage_path || circular
+          );
+          return [circular.id, fileUrl];
+        } catch (error) {
+          console.error(`Unable to load examination file for ${circular.title}:`, error);
+          return [circular.id, ''];
+        }
+      }));
+      if (isMounted) setCircularFileUrls(Object.fromEntries(entries));
+    };
+    resolveCircularFiles();
+    return () => { isMounted = false; };
+  }, [circulars]);
+
   const updateAdmission = async (regId, changes) => {
     try {
       const updatedRecord = await adminRequest('admin.admission.update', { regId, ...changes });
@@ -321,11 +450,22 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
     setIsFacultyModalOpen(true);
   };
 
+  const closeFacultyForm = () => {
+    setIsFacultyModalOpen(false);
+    setFacultyPhotoFile(null);
+    setFacultyPhotoName('');
+    setFacultyPhotoPreview(facultyDraft.photo_url || facultyDraft.photoUrl || '');
+    setFacultyFormError('');
+  };
+
   const handleSaveFaculty = async (event) => {
     if (event) event.preventDefault();
     setIsSavingFaculty(true);
     setFacultyFormError('');
     try {
+      if (facultyDraft.contact && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(facultyDraft.contact.trim())) {
+        throw new Error('Enter a valid faculty email address.');
+      }
       const payload = { faculty: facultyDraft };
       const savedProfile = facultyPhotoFile
         ? await adminFileRequest('admin.faculty.save', payload, facultyPhotoFile, 'photo_file')
@@ -336,11 +476,14 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
           a.sort_order - b.sort_order || a.name.localeCompare(b.name)
         );
       });
+      setFacultyPhotoPreview(savedProfile.photo_url || '');
+      setFacultyPhotoFile(null);
+      setFacultyPhotoName('');
       setIsFacultyModalOpen(false);
       window.dispatchEvent(new Event('casdct_faculty_updated'));
       showToast(`Saved faculty profile for ${savedProfile.name}.`, 'success');
     } catch (error) {
-      console.error('Unable to save shared faculty profile:', error);
+      console.error('Unable to save faculty profile:', error);
       setFacultyFormError(error.message || 'Unable to save this faculty profile.');
     } finally {
       setIsSavingFaculty(false);
@@ -349,14 +492,17 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
 
   const handleDeleteFaculty = async (profile) => {
     if (!window.confirm(`Delete ${profile.name}'s faculty profile?`)) return;
+    setDeletingFacultyId(profile.id);
     try {
       await adminRequest('admin.faculty.delete', { id: profile.id });
       setFacultyMembers(current => current.filter(member => member.id !== profile.id));
       window.dispatchEvent(new Event('casdct_faculty_updated'));
       showToast(`Deleted faculty profile for ${profile.name}.`, 'success');
     } catch (error) {
-      console.error('Unable to delete shared faculty profile:', error);
+      console.error('Unable to delete faculty profile:', error);
       showToast(error.message || 'Unable to delete this faculty profile.', 'error');
+    } finally {
+      setDeletingFacultyId(null);
     }
   };
 
@@ -367,7 +513,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
       [regId]: {
         trxId: current[regId]?.trxId ?? currentAdmission?.trxId ?? '',
         paymentMethod: current[regId]?.paymentMethod ?? currentAdmission?.paymentMethod ?? '',
-        feeAmount: current[regId]?.feeAmount ?? currentAdmission?.feeAmount ?? '',
+        feeAmount: current[regId]?.feeAmount ?? getAdmissionFeeAmount(currentAdmission || {}),
         [field]: value
       }
     }));
@@ -379,17 +525,29 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
       showToast('There are no unsaved payment details.', 'error');
       return;
     }
+    const feeAmount = String(draft.feeAmount ?? '').trim();
+    if (feeAmount && (!Number.isFinite(Number(feeAmount)) || Number(feeAmount) < 0)) {
+      showToast('Fee amount must be a non-negative number.', 'error');
+      return;
+    }
     const updated = await updateAdmission(admission.regId, {
-      trxId: draft.trxId,
-      paymentMethod: draft.paymentMethod,
-      feeAmount: draft.feeAmount
+      trxId: String(draft.trxId || '').trim(),
+      paymentMethod: String(draft.paymentMethod || '').trim(),
+      feeAmount: feeAmount ? Number(feeAmount) : ''
     });
     if (updated) showToast(`Saved payment details for ${admission.fullName}.`, 'success');
   };
 
   const handleToggleFeeVerification = async (admission) => {
+    const feeVerified = admission.feeVerified !== true;
+    const paymentStatus = feeVerified
+      ? `Payment verified${admission.paymentMethod ? ` · ${admission.paymentMethod}` : ''}`
+      : admission.trxId || admission.feeSlipUrl || admission.feeSlipName
+        ? 'Payment submitted · pending verification'
+        : 'Pending';
     const verified = await updateAdmission(admission.regId, {
-      feeVerified: admission.feeVerified !== true
+      feeVerified,
+      paymentStatus
     });
     if (verified) {
       showToast(
@@ -568,20 +726,27 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
   }, [admissions]);
 
   const pendingPaymentsCount = admissions.filter(admission =>
-    admission.feeVerified !== true && Boolean(admission.trxId || admission.feeSlipPath || admission.feeSlipName)
+    admission.feeVerified !== true && hasFeeRecord(admission)
   ).length;
 
   const feeCollectedTotal = useMemo(() => admissions.reduce((total, admission) => {
-    const amount = Number(admission.feeAmount ?? admission.paymentAmount ?? admission.amount);
+    const rawAmount = getAdmissionFeeAmount(admission);
+    const amount = Number(rawAmount);
     return admission.feeVerified === true && Number.isFinite(amount) && amount > 0
       ? total + amount
       : total;
   }, 0), [admissions]);
 
   const feeAmountRecordsCount = useMemo(() => admissions.filter((admission) => {
-    const amount = Number(admission.feeAmount ?? admission.paymentAmount ?? admission.amount);
+    const amount = Number(getAdmissionFeeAmount(admission));
     return admission.feeVerified === true && Number.isFinite(amount) && amount > 0;
   }).length, [admissions]);
+
+  const feeRecordAdmissions = useMemo(
+    () => admissions.filter(hasFeeRecord),
+    [admissions]
+  );
+  const feeRecordsCount = feeRecordAdmissions.length;
 
   const pendingMediaCount = useMemo(() => {
     return mediaUploads.filter(m => m.status === 'pending').length;
@@ -634,25 +799,34 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
       st.meritPct == null ? '' : `${st.meritPct}%`, st.paymentMethod, st.trxId,
       st.paymentStatus, st.feeSlipName, st.status, st.appliedAt
     ]);
-    const escapeCsvValue = (value) => {
-      const text = String(value ?? '');
-      const safeText = /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
-      return `"${safeText.replaceAll('"', '""')}"`;
-    };
-    const csvContent = `\uFEFF${[headers, ...rows]
-      .map(row => row.map(escapeCsvValue).join(','))
-      .join('\r\n')}`;
-    const csvBlob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const downloadUrl = URL.createObjectURL(csvBlob);
-    const link = document.createElement("a");
-    link.setAttribute("href", downloadUrl);
-    link.setAttribute("download", `Admissions_Merit_List_${new Date().toISOString().slice(0, 10)}.csv`);
-    link.style.display = 'none';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+    downloadCsv(`Admissions_Merit_List_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
     showToast(`Exported ${admissions.length} admissions to CSV.`, "success");
+  };
+
+  const handleExportFeeCSV = () => {
+    const feeAdmissions = admissions.filter(hasFeeRecord);
+    const headers = [
+      'Student Name',
+      'Program',
+      'Session',
+      'Amount',
+      'Payment Method',
+      'TRX ID',
+      'Receipt Status',
+      'Verification Status'
+    ];
+    const rows = feeAdmissions.map((admission) => [
+      admission.fullName,
+      admission.program,
+      getSessionLabel(admission),
+      getAdmissionFeeAmount(admission),
+      admission.paymentMethod,
+      admission.trxId,
+      admission.feeSlipUrl || admission.feeSlipPath || admission.feeSlipName ? 'Receipt uploaded' : 'No receipt',
+      admission.feeVerified === true ? 'Verified' : 'Pending'
+    ]);
+    downloadCsv(`Fee_Records_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+    showToast(`Exported ${feeAdmissions.length} fee records to CSV.`, 'success');
   };
 
   // Handle Logout
@@ -803,7 +977,8 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
         publishDate: circularPublishDate
       }, circularFile, 'circular_file');
       setCirculars((current) => [data, ...current.filter((item) => item.id !== data.id)].sort((a, b) =>
-        b.publish_date.localeCompare(a.publish_date) || b.created_at.localeCompare(a.created_at)
+        (b.publish_date || '').localeCompare(a.publish_date || '') ||
+        (b.created_at || '').localeCompare(a.created_at || '')
       ));
       setCircularTitle('');
       setCircularPublishDate(getTodayDateValue());
@@ -833,6 +1008,30 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
       setDeletingCircularId(null);
     }
   };
+
+  const pageMeta = ADMIN_PAGE_META[activeTab] || ADMIN_PAGE_META.dashboard;
+  const PageIcon = pageMeta.icon;
+  const headerActions = {
+    dashboard: { label: 'Review Admissions', icon: Users, onClick: () => handleTabSelect('admissions') },
+    admissions: { label: 'Export CSV', icon: Download, onClick: handleExportCSV },
+    faculty: { label: 'Add Faculty Profile', icon: Plus, onClick: () => openFacultyForm() },
+    fee_records: { label: 'Export Fee Records', icon: Download, onClick: handleExportFeeCSV },
+    media_gallery: { label: 'Upload Media', icon: Upload, onClick: () => setIsAdminUploadOpen(true) },
+    examination_circulars: {
+      label: 'Upload PDF',
+      icon: FileUp,
+      onClick: () => document.getElementById('circular-upload')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    },
+    notice_board: {
+      label: 'Publish Notice',
+      icon: Megaphone,
+      onClick: () => document.getElementById('notice-board-publish-form')?.requestSubmit()
+    },
+    settings: { label: 'Save Settings', icon: Check, onClick: () => settingsFormRef.current?.requestSubmit() },
+    help: { label: 'Dashboard', icon: LayoutGrid, onClick: () => handleTabSelect('dashboard') }
+  };
+  const headerAction = headerActions[activeTab] || headerActions.dashboard;
+  const HeaderActionIcon = headerAction.icon;
 
   return (
     <div className="min-h-screen bg-[#f4f7f9] dark:bg-slate-950 flex flex-col md:flex-row text-slate-800 dark:text-slate-100 font-sans">
@@ -1068,10 +1267,9 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
       {/* ---------------- MAIN CONTENT AREA ---------------- */}
       <main className="flex-1 flex flex-col min-w-0 overflow-y-auto">
         
-        {/* Top Header Bar */}
-        <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 sticky top-0 z-20 shadow-sm">
-          {/* Header Title & Breadcrumb */}
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/95 px-4 py-4 shadow-sm backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 sm:px-6">
+          <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-gradient-to-r from-white via-white to-teal-50/70 p-4 shadow-sm dark:border-slate-800 dark:from-slate-900 dark:via-slate-900 dark:to-teal-950/30 sm:p-5 xl:flex-row xl:items-center xl:justify-between">
+            <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               onClick={() => setIsSidebarOpen(true)}
@@ -1082,82 +1280,64 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400 flex items-center justify-center border border-teal-200/60 dark:border-teal-800">
-              {activeTab === 'admissions' && <FileText className="w-6 h-6" />}
-              {activeTab === 'dashboard' && <LayoutGrid className="w-6 h-6" />}
-              {activeTab === 'faculty' && <UserCheck className="w-6 h-6" />}
-              {activeTab === 'fee_records' && <CreditCard className="w-6 h-6" />}
-              {activeTab === 'media_gallery' && <ImageIcon className="w-6 h-6" />}
-              {activeTab === 'examination_circulars' && <ClipboardList className="w-6 h-6" />}
-              {activeTab === 'notice_board' && <Megaphone className="w-6 h-6" />}
-              {activeTab === 'settings' && <Settings className="w-6 h-6" />}
-              {activeTab === 'help' && <HelpCircle className="w-6 h-6" />}
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-teal-200 bg-teal-50 text-teal-700 shadow-sm dark:border-teal-900 dark:bg-teal-950/60 dark:text-teal-300">
+              <PageIcon className="h-6 w-6" />
             </div>
-            <div>
-              <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white font-sans tracking-tight">
-                {activeTab === 'admissions' && 'Admissions & Merit List'}
-                {activeTab === 'dashboard' && 'Dashboard Overview'}
-                {activeTab === 'faculty' && 'Faculty Management'}
-                {activeTab === 'fee_records' && 'Fee Records & Receipts'}
-                {activeTab === 'media_gallery' && 'Media Gallery Moderation'}
-                {activeTab === 'examination_circulars' && 'Examination / Circulars Management'}
-                {activeTab === 'notice_board' && 'Entry Notice Board & Ticker'}
-                {activeTab === 'settings' && 'System & Portal Settings'}
-                {activeTab === 'help' && 'Help & Admin Support'}
-              </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-                {activeTab === 'notice_board'
-                  ? 'Update the entry notice board and announcement ticker'
-                  : 'Review and moderate pending student admissions and media uploads'}
-              </p>
+            <div className="min-w-0">
+              <span className="text-[10px] font-bold uppercase tracking-[.18em] text-teal-700 dark:text-teal-400">{pageMeta.eyebrow}</span>
+              <h1 className="truncate text-xl font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-2xl">{pageMeta.title}</h1>
+              <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-500 dark:text-slate-400">{pageMeta.subtitle}</p>
             </div>
           </div>
 
-          {/* Header Controls: Search input, Notification Bell, User Avatar */}
-          <div className="flex items-center gap-3 sm:gap-4 flex-wrap">
-            
-            {/* Global Top Navbar Search Bar */}
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input 
-                type="text"
-                value={searchQuery}
-                onChange={(e) => handleSearchChange(e.target.value)}
-                placeholder="Search Student by Name or ID..."
-                className="bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm pl-9 pr-4 py-2 rounded-xl w-48 sm:w-64 focus:outline-none focus:ring-2 focus:ring-teal-500 border border-slate-200 dark:border-slate-700 transition-all"
-              />
-            </div>
-
-            {/* Dark Mode Toggle */}
-            <button 
-              onClick={toggleDark}
-              className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
-              title="Toggle Theme"
-            >
-              {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
-            </button>
-
-            {/* Notification Bell */}
-            <div className="relative">
-              <button 
-                onClick={() => showToast(`You have ${pendingAdmissionsCount} pending admissions requiring review.`, 'info')}
-                className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors relative"
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
+              <button
+                type="button"
+                onClick={headerAction.onClick}
+                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-2"
               >
-                <Bell className="w-4 h-4" />
-                {(pendingAdmissionsCount > 0 || pendingMediaCount > 0) && (
-                  <span className="w-2.5 h-2.5 bg-rose-500 rounded-full absolute top-1.5 right-1.5 ring-2 ring-white dark:ring-slate-900 animate-pulse"></span>
-                )}
+                <HeaderActionIcon className="h-4 w-4" />
+                {headerAction.label}
               </button>
-            </div>
-
-            {/* Profile Avatar */}
-            <div className="flex items-center gap-2.5 pl-2 border-l border-slate-200 dark:border-slate-800">
-              <div className="w-9 h-9 rounded-full bg-slate-900 text-white flex items-center justify-center font-bold text-sm shadow-sm">
-                A
-              </div>
-              <div className="hidden lg:flex flex-col text-left">
-                <span className="text-xs font-bold text-slate-900 dark:text-white leading-tight">{adminName || 'Admin'}</span>
-                <span className="text-[10px] text-slate-400 font-medium">Administrator</span>
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-3 dark:border-slate-800 sm:border-l sm:border-t-0 sm:pl-3 sm:pt-0">
+                {activeTab === 'admissions' && (
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(event) => handleSearchChange(event.target.value)}
+                      placeholder="Search name or ID"
+                      aria-label="Search admissions by name or student ID"
+                      className="w-44 rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs text-slate-800 transition focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 sm:w-52"
+                    />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={toggleDark}
+                  className="rounded-xl border border-slate-200 p-2.5 text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
+                  title="Toggle Theme"
+                  aria-label="Toggle dark mode"
+                >
+                  {isDark ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => showToast(`${pendingAdmissionsCount} pending admissions and ${pendingMediaCount} pending media uploads.`, 'info')}
+                  aria-label={`Notifications: ${pendingAdmissionsCount} pending admissions and ${pendingMediaCount} pending media uploads`}
+                  className="relative rounded-xl border border-slate-200 p-2.5 text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  <Bell className="h-4 w-4" />
+                  {(pendingAdmissionsCount > 0 || pendingMediaCount > 0) && <span className="absolute right-1.5 top-1.5 h-2.5 w-2.5 animate-pulse rounded-full bg-rose-500 ring-2 ring-white dark:ring-slate-900" />}
+                </button>
+                <div className="flex items-center gap-2 border-l border-slate-200 pl-2 dark:border-slate-800">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-900 text-sm font-bold text-white shadow-sm">A</div>
+                  <div className="hidden min-w-0 flex-col text-left lg:flex">
+                    <span className="max-w-32 truncate text-xs font-bold leading-tight text-slate-900 dark:text-white">{adminName || 'Admin'}</span>
+                    <span className="text-[10px] font-medium text-slate-400">Administrator</span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1176,13 +1356,6 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
           {/* Dashboard overview and admissions management */}
           {(activeTab === 'admissions' || activeTab === 'dashboard') && (
             <>
-              {activeTab === 'dashboard' && (
-                <div>
-                  <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">Dashboard</h1>
-                  <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Summary of admission and payment records saved in this browser.</p>
-                </div>
-              )}
-
               {/* ---------------- TOP METRICS CARDS ---------------- */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 
@@ -1308,13 +1481,6 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                     <span>{isMeritListLive ? 'Merit List: LIVE (Published)' : 'Merit List: UNPUBLISHED'}</span>
                   </button>
 
-                  <button
-                    onClick={handleExportCSV}
-                    className="w-full sm:w-auto bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-all shadow-sm"
-                  >
-                    <Download className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                    <span>Export CSV</span>
-                  </button>
                 </div>
               </div>
 
@@ -1477,23 +1643,9 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
 {/* ------------ FACULTY MANAGEMENT TAB ------------- */}
 {activeTab === 'faculty' && (
   <div className="space-y-6">
-    <section className="flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">Faculty Management</h1>
-        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Manage faculty and HOD profiles shown on this browser's public Faculty page.</p>
-      </div>
-      <button
-        type="button"
-        onClick={() => openFacultyForm()}
-        className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-teal-800"
-      >
-                  <Plus className="h-4 w-4" /> Add Faculty Profile
-                </button>
-              </section>
-
               {facultyMembers.length === 0 ? (
                 <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                  No faculty profiles are available. Add a profile to publish it on the public website.
+                  No faculty profiles are available. Add a profile to show it on the public Faculty page in this browser profile.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -1523,8 +1675,14 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                           <button type="button" onClick={() => openFacultyForm(member)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800">
                             <Edit3 className="mr-1 inline h-3.5 w-3.5" /> Edit
                           </button>
-                          <button type="button" onClick={() => handleDeleteFaculty(member)} className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300 dark:hover:bg-rose-950/40">
-                            <Trash2 className="mr-1 inline h-3.5 w-3.5" /> Delete
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteFaculty(member)}
+                            disabled={deletingFacultyId === member.id}
+                            className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:cursor-wait disabled:opacity-60 dark:border-rose-900 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                          >
+                            {deletingFacultyId === member.id ? <RefreshCw className="mr-1 inline h-3.5 w-3.5 animate-spin" /> : <Trash2 className="mr-1 inline h-3.5 w-3.5" />}
+                            {deletingFacultyId === member.id ? 'Deleting…' : 'Delete'}
                           </button>
                         </div>
                       </div>
@@ -1536,12 +1694,12 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
               {isFacultyModalOpen && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4">
                   <form onSubmit={handleSaveFaculty} className="relative my-auto max-h-[90vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-                    <button type="button" onClick={() => setIsFacultyModalOpen(false)} className="absolute right-4 top-4 rounded-lg p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Close faculty form">
+                    <button type="button" onClick={closeFacultyForm} className="absolute right-4 top-4 rounded-lg p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Close faculty form">
                       <X className="h-5 w-5" />
                     </button>
                     <div>
                       <h2 className="pr-10 text-lg font-bold text-slate-900 dark:text-white">{facultyDraft.id ? 'Edit Faculty Profile' : 'Add Faculty Profile'}</h2>
-                      <p className="mt-1 text-xs text-slate-500">Profiles are saved centrally and become visible on the public Faculty page.</p>
+                      <p className="mt-1 text-xs text-slate-500">Profiles are saved in this browser profile and appear on its public Faculty page.</p>
                     </div>
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       {[
@@ -1554,7 +1712,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                         <label key={field} className={`block text-xs font-bold text-slate-600 dark:text-slate-300 ${field === 'qualification' || field === 'contact' ? 'sm:col-span-2' : ''}`}>
                           <span className="mb-1 block uppercase">{label}</span>
                           <input
-                            type="text"
+                            type={field === 'contact' ? 'email' : 'text'}
                             required={required}
                             maxLength={500}
                             value={facultyDraft[field] || ''}
@@ -1575,33 +1733,38 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                     </label>
                     <div>
                       <label htmlFor="faculty-photo" className="mb-1 block text-xs font-bold uppercase text-slate-500">Profile Photo (JPEG, PNG, WebP or GIF; max 5 MB)</label>
-                      <input
-                        id="faculty-photo"
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp,image/gif"
-                        onChange={async (event) => {
-                          const file = event.currentTarget.files?.[0];
-                          if (!file) return;
-                          if (file.size > 5 * 1024 * 1024 || !/^image\/(jpeg|png|webp|gif)$/.test(file.type)) {
-                            setFacultyFormError('Choose a JPEG, PNG, WebP, or GIF image no larger than 5 MB.');
-                            event.currentTarget.value = '';
-                            return;
-                          }
-                          try {
-                            setFacultyPhotoFile(file);
-                            setFacultyPhotoName(file.name);
-                            setFacultyFormError('');
-                          } catch (error) {
-                            setFacultyFormError(error.message);
-                          }
-                        }}
-                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
-                      />
-                      <p className="mt-1 text-xs text-slate-500">{facultyPhotoName || (facultyDraft.photo_url ? 'Current profile photo will be kept unless replaced.' : 'No photo selected.')}</p>
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                        <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-teal-50 dark:border-slate-700 dark:bg-slate-800">
+                          {facultyPhotoPreview
+                            ? <img src={facultyPhotoPreview} alt="Faculty profile preview" className="h-full w-full object-cover" />
+                            : <Users className="h-7 w-7 text-teal-600 dark:text-teal-300" />}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <input
+                            id="faculty-photo"
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp,image/gif"
+                            onChange={(event) => {
+                              const file = event.currentTarget.files?.[0];
+                              if (!file) return;
+                              if (file.size > 5 * 1024 * 1024 || !/^image\/(jpeg|png|webp|gif)$/.test(file.type)) {
+                                setFacultyFormError('Choose a JPEG, PNG, WebP, or GIF image no larger than 5 MB.');
+                                event.currentTarget.value = '';
+                                return;
+                              }
+                              setFacultyPhotoFile(file);
+                              setFacultyPhotoName(file.name);
+                              setFacultyFormError('');
+                            }}
+                            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+                          />
+                          <p className="mt-1 text-xs text-slate-500">{facultyPhotoName || (facultyDraft.photo_url ? 'Current profile photo will be kept unless replaced.' : 'No photo selected.')}</p>
+                        </div>
+                      </div>
                     </div>
                     {facultyFormError && <p role="alert" className="text-sm font-semibold text-rose-600">{facultyFormError}</p>}
                     <div className="flex justify-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
-                      <button type="button" onClick={() => setIsFacultyModalOpen(false)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-600 dark:border-slate-700 dark:text-slate-300">Cancel</button>
+                      <button type="button" onClick={closeFacultyForm} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-600 dark:border-slate-700 dark:text-slate-300">Cancel</button>
                       <button type="submit" disabled={isSavingFaculty} className="rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-60">
                         {isSavingFaculty ? 'Saving…' : 'Save Profile'}
                       </button>
@@ -1633,12 +1796,12 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                     <div className="text-2xl font-extrabold text-amber-900 dark:text-amber-200 mt-1">{pendingPaymentsCount.toLocaleString()}</div>
                   </div>
                   <div className="bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 p-4 rounded-xl">
-                    <span className="text-xs text-sky-700 dark:text-sky-400 font-bold uppercase">Admission Fee Records</span>
-                    <div className="text-2xl font-extrabold text-sky-900 dark:text-sky-200 mt-1">{admissions.length.toLocaleString()}</div>
+                    <span className="text-xs text-sky-700 dark:text-sky-400 font-bold uppercase">Total Fee Records</span>
+                    <div className="text-2xl font-extrabold text-sky-900 dark:text-sky-200 mt-1">{feeRecordsCount.toLocaleString()}</div>
                   </div>
                   <div className="bg-violet-50 dark:bg-violet-950/40 border border-violet-200 dark:border-violet-800 p-4 rounded-xl">
                     <span className="text-xs text-violet-700 dark:text-violet-400 font-bold uppercase">Verified Fee Amount</span>
-                    <div className="text-2xl font-extrabold text-violet-900 dark:text-violet-200 mt-1">{feeAmountRecordsCount > 0 ? `Rs ${feeCollectedTotal.toLocaleString()}` : 'Not recorded'}</div>
+                    <div className="text-2xl font-extrabold text-violet-900 dark:text-violet-200 mt-1">{feeAmountRecordsCount > 0 ? `Rs ${feeCollectedTotal.toLocaleString()}` : 'No amount recorded'}</div>
                   </div>
                 </div>
 
@@ -1646,34 +1809,42 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                   <table className="w-full text-left text-xs sm:text-sm">
                     <thead>
                       <tr className="bg-slate-50 dark:bg-slate-800 text-slate-500 uppercase font-bold text-[11px]">
-                        <th className="p-3">TRX ID</th>
                         <th className="p-3">Student Name</th>
-                        <th className="p-3">Program</th>
-                        <th className="p-3">Method</th>
+                        <th className="p-3">Program / Session</th>
                         <th className="p-3">Amount</th>
-                        <th className="p-3">Status</th>
-                        <th className="p-3">Receipt / Actions</th>
+                        <th className="p-3">Payment Method</th>
+                        <th className="p-3">TRX ID</th>
+                        <th className="p-3">Receipt Status</th>
+                        <th className="p-3">Verification</th>
+                        <th className="p-3">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {admissions.map(st => {
+                      {feeRecordAdmissions.map(st => {
                         const draft = feeEditDrafts[st.regId] || {};
-                        const receiptUrl = typeof st.feeSlipUrl === 'string' &&
-                          /^https:\/\//i.test(st.feeSlipUrl)
-                          ? st.feeSlipUrl
-                          : '';
+                        const rawReceiptUrl = st.feeSlipUrl || st.feeSlipPath || '';
+                        const receiptUrl = getSafeReceiptUrl(rawReceiptUrl);
+                        const hasReceipt = Boolean(rawReceiptUrl || st.feeSlipName);
                         return (
                         <tr key={st.regId} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                          <td className="p-3 min-w-40">
-                            <input
-                              aria-label={`Transaction ID for ${st.fullName}`}
-                              value={draft.trxId ?? st.trxId ?? ''}
-                              onChange={(event) => updateFeeDraft(st.regId, 'trxId', event.target.value)}
-                              className="w-36 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
-                            />
-                          </td>
                           <td className="p-3 font-semibold text-slate-900 dark:text-white">{st.fullName}</td>
-                          <td className="p-3">{st.program}</td>
+                          <td className="p-3">
+                            <span className="block font-medium text-slate-800 dark:text-slate-200">{st.program || 'Program not specified'}</span>
+                            <span className="mt-1 block text-[10px] text-slate-500">{getSessionLabel(st)}</span>
+                          </td>
+                          <td className="p-3">
+                            <input
+                              aria-label={`Fee amount for ${st.fullName}`}
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={draft.feeAmount ?? getAdmissionFeeAmount(st)}
+                              onChange={(event) => updateFeeDraft(st.regId, 'feeAmount', event.target.value)}
+                              placeholder="Enter amount"
+                              className="w-28 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                            />
+                            <div className="mt-1 text-[10px] text-slate-500">{formatRecordedFeeAmount(st)}</div>
+                          </td>
                           <td className="p-3">
                             <input
                               aria-label={`Payment method for ${st.fullName}`}
@@ -1682,35 +1853,38 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                               className="w-28 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
                             />
                           </td>
-                          <td className="p-3">
+                          <td className="p-3 min-w-40">
                             <input
-                              aria-label={`Fee amount for ${st.fullName}`}
-                              type="number"
-                              min="0"
-                              step="0.01"
-                              value={draft.feeAmount ?? st.feeAmount ?? ''}
-                              onChange={(event) => updateFeeDraft(st.regId, 'feeAmount', event.target.value)}
-                              placeholder="Not recorded"
-                              className="w-28 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              aria-label={`Transaction ID for ${st.fullName}`}
+                              value={draft.trxId ?? st.trxId ?? ''}
+                              onChange={(event) => updateFeeDraft(st.regId, 'trxId', event.target.value)}
+                              className="w-36 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
                             />
-                            <div className="mt-1 text-[10px] text-slate-500">{formatRecordedFeeAmount(st)}</div>
                           </td>
                           <td className="p-3">
-                            <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${st.feeVerified === true ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                            <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${hasReceipt ? 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>
+                              {hasReceipt ? 'Uploaded' : 'Missing'}
+                            </span>
+                          </td>
+                          <td className="p-3">
+                            <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${st.feeVerified === true ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'}`}>
                               {st.feeVerified === true ? 'Verified' : 'Pending'}
                             </span>
                           </td>
                           <td className="p-3">
                             <div className="flex min-w-40 flex-col items-start gap-2">
                               {receiptUrl ? (
-                                <a href={receiptUrl} target="_blank" rel="noreferrer" className="text-xs font-semibold text-teal-700 underline dark:text-teal-300">
+                                <a href={receiptUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold text-teal-700 underline dark:text-teal-300">
                                   View {st.feeSlipName || 'receipt'}
                                 </a>
-                              ) : <span className="text-xs text-slate-500">{st.feeSlipName || 'No receipt'}</span>}
+                              ) : (
+                                <span className="text-xs text-slate-500">{hasReceipt ? 'Receipt URL unavailable' : 'No receipt file'}</span>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => handleSaveFeeDetails(st)}
-                                className="rounded-lg bg-slate-700 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
+                                disabled={!feeEditDrafts[st.regId]}
+                                className="rounded-lg bg-slate-700 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 Save details
                               </button>
@@ -1727,7 +1901,12 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                       );})}
                       {admissions.length === 0 && (
                         <tr>
-                          <td colSpan={7} className="p-6 text-center text-slate-500">No admission fee records have been submitted.</td>
+                          <td colSpan={8} className="p-6 text-center text-slate-500">No admission fee records have been submitted.</td>
+                        </tr>
+                      )}
+                      {admissions.length > 0 && feeRecordAdmissions.length === 0 && (
+                        <tr>
+                          <td colSpan={8} className="p-6 text-center text-slate-500">Admissions are recorded, but no fee submissions or payment details are available.</td>
                         </tr>
                       )}
                     </tbody>
@@ -1993,15 +2172,15 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
             <div className="space-y-6">
               <section className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-6 shadow-sm">
                 <div className="mb-5">
-                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">Examination / Circulars Management</h2>
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">Publish an Examination PDF</h2>
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Publish PDF circulars to the public Examination page. PDFs are limited to 10 MB.
+                    Publish circulars, date sheets, or results to the Examination page in this browser profile. PDFs can be up to 10 MB.
                   </p>
                 </div>
 
-                <form onSubmit={handleUploadCircular} className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <form id="circular-upload" onSubmit={handleUploadCircular} className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div className="md:col-span-2">
-                    <label htmlFor="circular-title" className="mb-1 block text-xs font-bold uppercase text-slate-500">Circular Title</label>
+                    <label htmlFor="circular-title" className="mb-1 block text-xs font-bold uppercase text-slate-500">Document Title</label>
                     <input
                       id="circular-title"
                       type="text"
@@ -2055,7 +2234,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-4 dark:border-slate-800">
                   <div>
                     <h3 className="font-bold text-slate-900 dark:text-white">Published Examination Circulars</h3>
-                    <p className="mt-1 text-xs text-slate-500">These files are available to all visitors on the Examination page.</p>
+                    <p className="mt-1 text-xs text-slate-500">Files appear on this browser profile’s public Examination page.</p>
                   </div>
                   <button
                     type="button"
@@ -2079,34 +2258,39 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                 ) : (
                   <div className="divide-y divide-slate-100 dark:divide-slate-800">
                     {circulars.map((circular) => {
-                      const fileUrl = circular.public_url;
                       return (
                         <div key={circular.id} className="flex flex-wrap items-center justify-between gap-4 p-4 sm:px-6">
                           <div className="min-w-0">
                             <p className="break-words text-sm font-bold text-slate-900 dark:text-white">{circular.title}</p>
                             <p className="mt-1 text-xs text-slate-500">
-                              Published {new Date(`${circular.publish_date}T00:00:00`).toLocaleDateString()} · {circular.file_name}
+                              Published {circular.publish_date ? new Date(`${circular.publish_date}T00:00:00`).toLocaleDateString() : 'Date not set'}
+                              {' · '}{circular.filename || circular.file_name || 'PDF file'}
                             </p>
                           </div>
                           <div className="flex shrink-0 items-center gap-2">
-                            <a
-                              href={fileUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-teal-700 hover:bg-teal-50 dark:border-slate-700 dark:text-teal-300 dark:hover:bg-slate-800"
-                            >
-                              View PDF
-                            </a>
+                            {circularFileUrls[circular.id] ? (
+                              <a
+                                href={circularFileUrls[circular.id]}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-teal-700 hover:bg-teal-50 dark:border-slate-700 dark:text-teal-300 dark:hover:bg-slate-800"
+                              >
+                                View PDF
+                              </a>
+                            ) : (
+                              <span className="text-xs text-slate-500">PDF unavailable</span>
+                            )}
                             <button
                               type="button"
                               onClick={() => handleDeleteCircular(circular)}
                               disabled={deletingCircularId === circular.id}
-                              aria-label={`Remove ${circular.title}`}
-                              className="rounded-lg border border-rose-200 p-2 text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900 dark:text-rose-300 dark:hover:bg-rose-950"
+                              aria-label={`Delete ${circular.title}`}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900 dark:text-rose-300 dark:hover:bg-rose-950"
                             >
                               {deletingCircularId === circular.id
-                                ? <RefreshCw className="h-4 w-4 animate-spin" />
-                                : <Trash2 className="h-4 w-4" />}
+                                ? <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                                : <Trash2 className="h-3.5 w-3.5" />}
+                              Delete
                             </button>
                           </div>
                         </div>
@@ -2131,7 +2315,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                   <div>
                     <h2 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
                       <Settings className="w-5 h-5 text-teal-600 dark:text-teal-400" />
-                      System & Institutional Settings
+                      Institutional & Account Details
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                       Manage administrative security credentials, principal message, and official campus contact information.
@@ -2146,7 +2330,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                   </div>
                 )}
 
-                <form onSubmit={handleSaveSettings} className="space-y-6">
+                <form ref={settingsFormRef} onSubmit={handleSaveSettings} className="space-y-6">
                   {/* Merit List Publishing Control Card */}
                   <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                     <div>

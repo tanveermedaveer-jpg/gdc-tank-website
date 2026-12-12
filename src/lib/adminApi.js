@@ -19,35 +19,10 @@ const STORAGE_KEYS = {
   HOMEPAGE_NOTICES: 'casdct_homepage_notices'
 };
 
-// Default Examination Circulars
-const DEFAULT_CIRCULAR_ITEMS = [
-  {
-    id: 'circ-1',
-    title: 'Intermediate (FA/FSc) Annual-I Examination Date Sheet 2026',
-    file_url: '#',
-    public_url: '#',
-    storage_path: '#',
-    url: '#',
-    filename: 'intermediate_datesheet_2026.pdf',
-    publish_date: '2026-09-15',
-    created_at: '2026-09-15T09:00:00Z',
-    category: 'Date Sheet',
-    size: '240 KB'
-  },
-  {
-    id: 'circ-2',
-    title: 'BS Semester-End Final Examination Schedule & Instructions',
-    file_url: '#',
-    public_url: '#',
-    storage_path: '#',
-    url: '#',
-    filename: 'bs_examination_instructions_2026.pdf',
-    publish_date: '2026-08-28',
-    created_at: '2026-08-28T10:30:00Z',
-    category: 'Guidelines',
-    size: '185 KB'
-  }
-];
+const DEFAULT_CIRCULAR_ITEMS = [];
+const LOCAL_FILES_DB_NAME = 'casdct-local-files';
+const LOCAL_FILES_STORE_NAME = 'files';
+const localFileUrlCache = new Map();
 
 // Check if a file is a video
 export const isVideoMediaFile = (file) => {
@@ -389,8 +364,26 @@ export const normalizeFacultyItem = (item) => {
   };
 };
 
+export const getAdmissionFeeAmount = (admission) => {
+  const amount = [
+    admission.feeAmount,
+    admission.fee_amount,
+    admission.paymentAmount,
+    admission.payment_amount,
+    admission.amount
+  ].find((value) =>
+    value !== undefined &&
+    value !== null &&
+    value !== '' &&
+    Number.isFinite(Number(value))
+  );
+  return amount === undefined ? '' : amount;
+};
+
 export const normalizeAdmissionItem = (item) => {
   if (!item) return null;
+  const feeVerified = item.feeVerified === true;
+  const feeAmount = getAdmissionFeeAmount(item);
   return {
     ...item,
     regId: item.regId || item.id || item.student_id || ('CASDCT-' + Math.floor(100000 + Math.random() * 900000)),
@@ -399,9 +392,10 @@ export const normalizeAdmissionItem = (item) => {
     program: item.program || 'BS Program',
     meritPct: item.meritPct || item.merit_pct || '75',
     status: item.status || 'pending',
-    isPaid: item.isPaid === true || item.feeVerified === true || Boolean(item.trxId),
-    feeVerified: item.feeVerified === true || item.isPaid === true,
-    paymentStatus: item.paymentStatus || (item.feeVerified ? 'Verified' : 'Pending'),
+    isPaid: item.isPaid === true || feeVerified || Boolean(item.trxId),
+    feeVerified,
+    ...(feeAmount !== '' ? { feeAmount } : {}),
+    paymentStatus: item.paymentStatus || (feeVerified ? 'Verified' : 'Pending'),
     feeSlipUrl: item.feeSlipUrl || item.feeSlipPath || '',
     feeSlipName: item.feeSlipName || item.filename || ''
   };
@@ -424,15 +418,97 @@ const setStoredData = (key, data) => {
   try {
     localStorage.setItem(key, JSON.stringify(data));
     window.dispatchEvent(new Event('casdct_local_storage_updated'));
+    return true;
   } catch (err) {
     console.error(`Error writing ${key} to localStorage:`, err);
+    return false;
+  }
+};
+
+const openLocalFilesDatabase = () => new Promise((resolve, reject) => {
+  if (!window.indexedDB) {
+    reject(new Error('This browser does not support local storage for circular files.'));
+    return;
+  }
+
+  const request = window.indexedDB.open(LOCAL_FILES_DB_NAME, 1);
+  request.onupgradeneeded = () => {
+    const database = request.result;
+    if (!database.objectStoreNames.contains(LOCAL_FILES_STORE_NAME)) {
+      database.createObjectStore(LOCAL_FILES_STORE_NAME, { keyPath: 'id' });
+    }
+  };
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error || new Error('Unable to open circular file storage.'));
+});
+
+const storeLocalFile = async (id, file) => {
+  const database = await openLocalFilesDatabase();
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction(LOCAL_FILES_STORE_NAME, 'readwrite');
+      transaction.objectStore(LOCAL_FILES_STORE_NAME).put({
+        id,
+        blob: file,
+        name: file.name,
+        type: file.type || 'application/pdf'
+      });
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error('Unable to save the circular file.'));
+      transaction.onabort = () => reject(transaction.error || new Error('Saving the circular file was cancelled.'));
+    });
+  } finally {
+    database.close();
+  }
+};
+
+const deleteLocalFile = async (id) => {
+  const database = await openLocalFilesDatabase();
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction(LOCAL_FILES_STORE_NAME, 'readwrite');
+      transaction.objectStore(LOCAL_FILES_STORE_NAME).delete(id);
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error('Unable to remove the circular file.'));
+      transaction.onabort = () => reject(transaction.error || new Error('Removing the circular file was cancelled.'));
+    });
+    const cachedUrl = localFileUrlCache.get(id);
+    if (cachedUrl) URL.revokeObjectURL(cachedUrl);
+    localFileUrlCache.delete(id);
+  } finally {
+    database.close();
+  }
+};
+
+const getStoredLocalFileUrl = async (id) => {
+  const cachedUrl = localFileUrlCache.get(id);
+  if (cachedUrl) return cachedUrl;
+
+  const database = await openLocalFilesDatabase();
+  try {
+    const fileRecord = await new Promise((resolve, reject) => {
+      const transaction = database.transaction(LOCAL_FILES_STORE_NAME, 'readonly');
+      const request = transaction.objectStore(LOCAL_FILES_STORE_NAME).get(id);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('Unable to read the circular file.'));
+    });
+    if (!fileRecord?.blob) return '';
+    const fileUrl = URL.createObjectURL(fileRecord.blob);
+    localFileUrlCache.set(id, fileUrl);
+    return fileUrl;
+  } finally {
+    database.close();
   }
 };
 
 // URL resolution
-export const getLocalFileUrl = (file) => {
+export const getLocalFileUrl = async (file) => {
   if (!file) return '';
   if (typeof file === 'string') return file;
+  const localFileId = file.localFileId;
+  if (typeof localFileId === 'string' && localFileId) {
+    return getStoredLocalFileUrl(localFileId);
+  }
   return file.publicUrl || file.image_url || file.photo_url || file.file_url || file.url || '';
 };
 export const getFileUrl = (file) => getLocalFileUrl(file);
@@ -459,8 +535,8 @@ export const adminRequest = async (action, payload = {}) => {
       username: getAdminSessionUsername(),
       admissions: (Array.isArray(rawAdmissions) && rawAdmissions.length > 0 ? rawAdmissions : DEFAULT_ADMISSIONS).map(normalizeAdmissionItem),
       gallery: (Array.isArray(rawGallery) && rawGallery.length > 0 ? rawGallery : DEFAULT_GALLERY_ITEMS).map(normalizeMediaItem),
-      faculty: (Array.isArray(rawFaculty) && rawFaculty.length > 0 ? rawFaculty : DEFAULT_FACULTY_MEMBERS).map(normalizeFacultyItem),
-      circulars: Array.isArray(rawNotices) ? rawNotices : [],
+      faculty: (Array.isArray(rawFaculty) ? rawFaculty : DEFAULT_FACULTY_MEMBERS).map(normalizeFacultyItem),
+      circulars: Array.isArray(rawNotices) ? rawNotices : DEFAULT_CIRCULAR_ITEMS,
       settings: { ...DEFAULT_SETTINGS, ...rawSettings },
       popupNotice: getStoredData(STORAGE_KEYS.POPUP_NOTICE, DEFAULT_POPUP_NOTICE)
     };
@@ -526,22 +602,52 @@ export const adminRequest = async (action, payload = {}) => {
     const index = list.findIndex(m => m.id === newItem.id);
     if (index >= 0) list[index] = newItem;
     else list.push(newItem);
-    setStoredData(STORAGE_KEYS.FACULTY, list);
+    if (!setStoredData(STORAGE_KEYS.FACULTY, list)) {
+      throw new Error('Faculty profile could not be saved in this browser.');
+    }
     return newItem;
   }
 
   if (action === 'admin.faculty.delete') {
     const list = getStoredData(STORAGE_KEYS.FACULTY, DEFAULT_FACULTY_MEMBERS);
     const updated = list.filter(item => item.id !== payload.id);
-    setStoredData(STORAGE_KEYS.FACULTY, updated);
+    if (!setStoredData(STORAGE_KEYS.FACULTY, updated)) {
+      throw new Error('Faculty profile could not be deleted in this browser.');
+    }
     return { success: true };
   }
 
   // Admissions management
   if (action === 'admin.admission.update') {
     const list = getStoredData(STORAGE_KEYS.ADMISSIONS, DEFAULT_ADMISSIONS);
-    const updated = list.map(item => item.regId === payload.regId ? { ...item, ...payload } : item);
-    setStoredData(STORAGE_KEYS.ADMISSIONS, updated);
+    const updated = list.map((item) => {
+      if (item.regId !== payload.regId) return item;
+      const updatedItem = { ...item, ...payload };
+      if (Object.prototype.hasOwnProperty.call(payload, 'feeAmount')) {
+        const rawAmount = payload.feeAmount;
+        if (rawAmount === '' || rawAmount === null || rawAmount === undefined) {
+          updatedItem.feeAmount = '';
+          delete updatedItem.paymentAmount;
+          delete updatedItem.payment_amount;
+          delete updatedItem.fee_amount;
+          delete updatedItem.amount;
+        } else {
+          const amount = Number(rawAmount);
+          if (!Number.isFinite(amount) || amount < 0) {
+            throw new Error('Fee amount must be a non-negative number.');
+          }
+          updatedItem.feeAmount = amount;
+          updatedItem.paymentAmount = amount;
+          delete updatedItem.payment_amount;
+          delete updatedItem.fee_amount;
+          delete updatedItem.amount;
+        }
+      }
+      return updatedItem;
+    });
+    if (!setStoredData(STORAGE_KEYS.ADMISSIONS, updated)) {
+      throw new Error('The admission payment details could not be saved in this browser.');
+    }
     const updatedItem = updated.find(item => item.regId === payload.regId);
     return updatedItem ? normalizeAdmissionItem(updatedItem) : { success: true };
   }
@@ -564,7 +670,13 @@ export const adminRequest = async (action, payload = {}) => {
   if (action === 'admin.circular.delete') {
     const list = getStoredData(STORAGE_KEYS.NOTICES, []);
     const updated = list.filter(item => item.id !== payload.id);
-    setStoredData(STORAGE_KEYS.NOTICES, updated);
+    if (!setStoredData(STORAGE_KEYS.NOTICES, updated)) {
+      throw new Error('The circular could not be removed from this browser.');
+    }
+    const circular = list.find((item) => item.id === payload.id);
+    if (typeof circular?.storage_path?.localFileId === 'string') {
+      await deleteLocalFile(circular.storage_path.localFileId);
+    }
     return { success: true };
   }
 
@@ -633,8 +745,11 @@ export const adminRequest = async (action, payload = {}) => {
 // Admin File Request (handles file uploads with image compression)
 export const adminFileRequest = async (action, payload = {}, file) => {
   let fileData = '';
-  if (file) {
+  if (file && action !== 'admin.circular.save') {
     fileData = await compressImageFile(file);
+    if (!fileData) {
+      throw new Error('The selected file could not be read. Please choose it again.');
+    }
   }
 
   if (action === 'admin.gallery.upload') {
@@ -687,29 +802,36 @@ export const adminFileRequest = async (action, payload = {}, file) => {
     const index = list.findIndex(m => m.id === newItem.id);
     if (index >= 0) list[index] = newItem;
     else list.push(newItem);
-    setStoredData(STORAGE_KEYS.FACULTY, list);
+    if (!setStoredData(STORAGE_KEYS.FACULTY, list)) {
+      throw new Error('Faculty profile could not be saved in this browser.');
+    }
     return newItem;
   }
 
   if (action === 'admin.circular.save') {
     const list = getStoredData(STORAGE_KEYS.NOTICES, DEFAULT_CIRCULAR_ITEMS);
     const pubDate = payload.publishDate || new Date().toISOString().split('T')[0];
-    const effectiveFileUrl = fileData || payload.file_url || payload.public_url || '';
+    const id = `circ_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    if (file) await storeLocalFile(id, file);
     const newItem = {
-      id: 'circ_' + Date.now().toString(),
+      id,
       title: payload.title || file?.name || 'Notice',
-      file_url: effectiveFileUrl,
-      public_url: effectiveFileUrl,
-      storage_path: effectiveFileUrl,
-      url: effectiveFileUrl,
+      file_url: payload.file_url || '',
+      public_url: payload.public_url || '',
+      storage_path: file ? { localFileId: id } : payload.storage_path || '',
+      url: payload.url || '',
       filename: file?.name || 'circular.pdf',
+      file_name: file?.name || 'circular.pdf',
       publish_date: pubDate,
       created_at: new Date().toISOString(),
       category: payload.category || 'General',
       size: file ? `${Math.round(file.size / 1024)} KB` : 'PDF'
     };
     list.unshift(newItem);
-    setStoredData(STORAGE_KEYS.NOTICES, list);
+    if (!setStoredData(STORAGE_KEYS.NOTICES, list)) {
+      if (file) await deleteLocalFile(id);
+      throw new Error('The circular could not be saved in this browser.');
+    }
     return newItem;
   }
 
@@ -866,7 +988,7 @@ export const subscribeFaculty = (callback) => {
   if (typeof callback !== 'function') return () => {};
   const notify = () => {
     const data = getStoredData(STORAGE_KEYS.FACULTY, DEFAULT_FACULTY_MEMBERS);
-    const list = (Array.isArray(data) && data.length > 0 ? data : DEFAULT_FACULTY_MEMBERS)
+    const list = (Array.isArray(data) ? data : DEFAULT_FACULTY_MEMBERS)
       .map(normalizeFacultyItem)
       .sort((a, b) => (a.sort_order || 99) - (b.sort_order || 99));
     callback(list);
@@ -911,7 +1033,7 @@ export const subscribeAnnouncements = (callback) => {
   if (typeof callback !== 'function') return () => {};
   const notify = () => {
     const data = getStoredData(STORAGE_KEYS.NOTICES, DEFAULT_CIRCULAR_ITEMS);
-    callback(Array.isArray(data) && data.length > 0 ? data : DEFAULT_CIRCULAR_ITEMS);
+    callback(Array.isArray(data) ? data : DEFAULT_CIRCULAR_ITEMS);
   };
   notify();
   window.addEventListener('casdct_local_storage_updated', notify);

@@ -123,7 +123,7 @@ export default function NoticeBoardAdmin({ showToast }) {
         </div>
       </div>
 
-      <form onSubmit={handleSave} className="grid items-start gap-5 xl:grid-cols-2">
+      <form id="notice-board-publish-form" onSubmit={handleSave} className="grid items-start gap-5 xl:grid-cols-2">
         <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
           <div className="border-b border-slate-100 pb-3 dark:border-slate-800">
             <h3 className="font-bold text-slate-900 dark:text-white">Published content</h3>

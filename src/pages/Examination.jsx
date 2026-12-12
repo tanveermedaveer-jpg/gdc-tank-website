@@ -192,7 +192,7 @@ export default function Examination() {
                         {language === 'ur' ? 'فی الحال کوئی امتحانی سرکلر شائع نہیں ہوا۔' : 'No examination circulars have been published yet.'}
                       </p>
                     ) : circulars.map((circular) => {
-                      const fileUrl = circular.public_url || circular.file_url || circular.url || '#';
+                      const fileUrl = circular.public_url || circular.file_url || circular.url || '';
                       const publishedDate = new Date(`${circular.publish_date}T00:00:00`)
                         .toLocaleDateString(language === 'ur' ? 'ur-PK' : 'en-PK', {
                           year: 'numeric',
@@ -208,16 +208,22 @@ export default function Examination() {
                               {language === 'ur' ? 'تاریخ اشاعت:' : 'Published:'} {publishedDate}
                             </span>
                           </div>
-                          <a
-                            href={fileUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            aria-label={`${language === 'ur' ? 'سرکلر کھولیں' : 'Open circular'}: ${circular.title}`}
-                            download={circular.filename || `${circular.title}.pdf`}
-                            className="bg-teal-50 group-hover:bg-teal-600 group-hover:text-white p-2 rounded-lg text-teal-700 transition-colors shrink-0 cursor-pointer shadow-xs"
-                          >
-                            <Download className="w-4 h-4" />
-                          </a>
+                          {fileUrl ? (
+                            <a
+                              href={fileUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={`${language === 'ur' ? 'سرکلر کھولیں' : 'Open circular'}: ${circular.title}`}
+                              download={circular.filename || `${circular.title}.pdf`}
+                              className="bg-teal-50 group-hover:bg-teal-600 group-hover:text-white p-2 rounded-lg text-teal-700 transition-colors shrink-0 cursor-pointer shadow-xs"
+                            >
+                              <Download className="w-4 h-4" />
+                            </a>
+                          ) : (
+                            <span className="shrink-0 text-[10px] text-slate-400" role="status">
+                              {language === 'ur' ? 'فائل دستیاب نہیں' : 'File unavailable'}
+                            </span>
+                          )}
                         </div>
                       );
                     })}

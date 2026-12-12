@@ -1,19 +1,14 @@
 import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { subscribeHomeContent } from '../lib/adminApi';
-
-const defaultAnnouncements = [
-  'Admissions are open for BS 4-Year Degree Programs Session 2026-2027.',
-  'College sports week will start from next Monday.',
-  'Apply Online before deadline.'
-];
+import { DEFAULT_NOTICE_BOARD_CONTENT } from '../lib/siteContentDefaults';
 
 export default function NewsTicker() {
-  const [announcements, setAnnouncements] = useState(defaultAnnouncements);
+  const [announcements, setAnnouncements] = useState(DEFAULT_NOTICE_BOARD_CONTENT.tickerAnnouncements);
   const [reverse, setReverse] = useState(false);
 
   useEffect(() => subscribeHomeContent((content) => {
-    if (Array.isArray(content.tickerAnnouncements) && content.tickerAnnouncements.length > 0) {
+    if (Array.isArray(content.tickerAnnouncements)) {
       setAnnouncements(content.tickerAnnouncements);
     }
   }, (error) => console.error('Unable to subscribe to shared ticker announcements:', error)), []);

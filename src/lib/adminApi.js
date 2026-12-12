@@ -1,6 +1,10 @@
 // Client-side Storage API implementation for Captain Ashfaq Shaheed Degree College, Tank
 import campusImg from '../assets/campus.png';
 import principalImg from '../assets/principal.jpg';
+import {
+  DEFAULT_NOTICE_BOARD_CONTENT,
+  normalizeNoticeBoardContent
+} from './siteContentDefaults';
 
 export const MAX_CIRCULAR_SIZE_BYTES = 10 * 1024 * 1024;
 
@@ -254,7 +258,9 @@ const DEFAULT_SETTINGS = {
   easypaisa_number: '0345-9876543',
   fee_inter: 300,
   fee_bs: 500,
-  payment_instructions: 'Please transfer the exact application processing fee via EasyPaisa App or *786# to the official college account above. After payment, enter your 11-digit TRX ID and upload a clear screenshot of the payment receipt slip for instant administrative verification.'
+  payment_instructions: 'Please transfer the exact application processing fee via EasyPaisa App or *786# to the official college account above. After payment, enter your 11-digit TRX ID and upload a clear screenshot of the payment receipt slip for instant administrative verification.',
+  tickerAnnouncements: DEFAULT_NOTICE_BOARD_CONTENT.tickerAnnouncements,
+  noticeBoard: DEFAULT_NOTICE_BOARD_CONTENT
 };
 
 // Default Payment Gateway & Fee Settings
@@ -930,9 +936,12 @@ export const subscribeHomeContent = (callback) => {
         // ignore
       }
     }
+    const noticeBoard = normalizeNoticeBoardContent(settings.noticeBoard, settings.tickerAnnouncements);
     callback({
       ...DEFAULT_SETTINGS,
       ...settings,
+      noticeBoard,
+      tickerAnnouncements: noticeBoard.tickerAnnouncements,
       notices: Array.isArray(notices) ? notices : []
     });
   };

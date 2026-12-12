@@ -5,11 +5,11 @@ import {
   Menu, Settings, HelpCircle, LogOut, LayoutGrid, FileText, CreditCard, ImageIcon,
   GraduationCap, CheckCircle, XCircle, Plus, Trash2, AlertTriangle, ClipboardList, FileUp,
   Moon, Sun, UserCheck, RefreshCw, Edit3,
-  Upload, Trophy, Megaphone, Phone, Mail, ExternalLink, Sparkles
+  Upload, Trophy, Megaphone, ExternalLink
 } from 'lucide-react';
 
 import principalImg from '../assets/principal.jpg';
-import NoticeModal from '../components/NoticeModal';
+import NoticeBoardAdmin from '../components/NoticeBoardAdmin';
 import {
   MAX_CIRCULAR_SIZE_BYTES,
   adminFileRequest,
@@ -17,9 +17,7 @@ import {
   getAdminSessionUsername,
   signOutAdmin,
   subscribeLocalChanges,
-  subscribeHomeContent,
-
-  DEFAULT_POPUP_NOTICE
+  subscribeHomeContent
 } from '../lib/adminApi';
 import { COLLEGE_ADDRESS, COLLEGE_PHONE } from '../lib/contactDetails';
 import { DEFAULT_HOME_CONTENT } from '../lib/siteContentDefaults';
@@ -77,7 +75,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
   };
   
 
-  // Active Sidebar Tab: 'admissions' | 'dashboard' | 'fee_records' | 'media_gallery' | 'examination_circulars' | 'popup_notice' | 'settings' | 'help'
+  // Active Sidebar Tab: 'admissions' | 'dashboard' | 'fee_records' | 'media_gallery' | 'examination_circulars' | 'notice_board' | 'settings' | 'help'
   const [activeTab, setActiveTab] = useState(() => {
     if (initialTab) return initialTab;
     if (typeof window !== 'undefined' && window.location.pathname.includes('/settings')) return 'settings';
@@ -178,16 +176,8 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
   const [settingsSaved, setSettingsSaved] = useState(false);
   const [isMeritListLive, setIsMeritListLive] = useState(false);
   const [homeContentDraft, setHomeContentDraft] = useState(DEFAULT_HOME_CONTENT);
-  const [noticeDraftText, setNoticeDraftText] = useState('');
-  const [tickerDraftText, setTickerDraftText] = useState('');
   const [homeContentError, setHomeContentError] = useState('');
   const [isSavingHomeContent, setIsSavingHomeContent] = useState(false);
-
-  // Popup Notice Board State
-  const [popupNotice, setPopupNotice] = useState(DEFAULT_POPUP_NOTICE);
-  const [isSavingPopupNotice, setIsSavingPopupNotice] = useState(false);
-  const [popupNoticeSaved, setPopupNoticeSaved] = useState(false);
-  const [isPreviewModalOpen, setIsPreviewModalOpen] = useState(false);
 
   // Payment Gateway & Fee Settings State
   const [easypaisaTitle, setEasypaisaTitle] = useState('GDC Tank Admission Fund');
@@ -207,16 +197,12 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
       ? content.stats
       : DEFAULT_HOME_CONTENT.stats;
     const notices = Array.isArray(content.notices) ? content.notices : [];
-    const tickerAnnouncements = Array.isArray(content.tickerAnnouncements) ? content.tickerAnnouncements : [];
     setHomeContentDraft({
       ...DEFAULT_HOME_CONTENT,
       ...content,
       stats,
-      notices,
-      tickerAnnouncements
+      notices
     });
-    setNoticeDraftText(notices.map((notice) => `${notice.date}|${notice.title}`).join('\n'));
-    setTickerDraftText(tickerAnnouncements.join('\n'));
   }, (error) => {
     console.error('Unable to subscribe to shared admin homepage content:', error);
     setHomeContentError(error.message || 'Homepage content could not be loaded.');
@@ -238,9 +224,6 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
         setMediaUploads(data.gallery || []);
         setFacultyMembers(data.faculty || []);
         setCirculars(data.circulars || []);
-        if (data.popupNotice) {
-          setPopupNotice(data.popupNotice);
-        }
         setAdminName(data.username || getAdminSessionUsername());
         setPrincipalName(data.settings.principal_name || '');
         setPrincipalMessage(data.settings.principal_message || '');
@@ -265,7 +248,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
     };
     loadSharedData(true);
     const unsubscribe = subscribeLocalChanges(
-      ['admissions', 'gallery', 'faculty', 'settings', 'circulars', 'popup_notice'],
+      ['admissions', 'gallery', 'faculty', 'settings', 'circulars'],
       () => loadSharedData(false)
     );
     return () => {
@@ -778,111 +761,17 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
     }
   };
 
-  // Popup Notice Management Handlers
-  const handleSavePopupNotice = async (e) => {
-    if (e) e.preventDefault();
-    setIsSavingPopupNotice(true);
-    setPopupNoticeSaved(false);
-    try {
-      await adminRequest('admin.popup_notice.save', { notice: popupNotice });
-      try {
-        localStorage.setItem('casdct_popup_notice', JSON.stringify(popupNotice));
-      } catch (err) {
-        console.warn('LocalStorage error:', err);
-      }
-      window.dispatchEvent(new Event('casdct_local_storage_updated'));
-      setPopupNoticeSaved(true);
-      showToast('Popup Notice Board settings published and saved successfully!', 'success');
-      setTimeout(() => setPopupNoticeSaved(false), 3500);
-    } catch (err) {
-      console.error('Unable to save popup notice:', err);
-      showToast(err.message || 'Unable to save popup notice configuration.', 'error');
-    } finally {
-      setIsSavingPopupNotice(false);
-    }
-  };
-
-  const handleTogglePopupNoticeActive = async (newActiveState) => {
-    const updated = { ...popupNotice, active: newActiveState };
-    setPopupNotice(updated);
-    try {
-      await adminRequest('admin.popup_notice.save', { notice: updated });
-      try {
-        localStorage.setItem('casdct_popup_notice', JSON.stringify(updated));
-      } catch (err) {
-        console.warn('LocalStorage error:', err);
-      }
-      window.dispatchEvent(new Event('casdct_local_storage_updated'));
-      showToast(
-        newActiveState ? 'Popup Notice enabled & LIVE on website!' : 'Popup Notice paused / disabled site-wide.',
-        newActiveState ? 'success' : 'info'
-      );
-    } catch (err) {
-      console.error('Unable to toggle popup notice active status:', err);
-      showToast('Unable to update active status.', 'error');
-    }
-  };
-
-  const handleApplyNoticePreset = (type) => {
-    if (type === 'admissions') {
-      setPopupNotice(prev => ({
-        ...prev,
-        title: 'Admissions Open - Fall 2026',
-        subtitle: 'Online Application Portal is Now Live',
-        content: `Applications are invited for admission to BS 4-Year Degree Programs (Computer Science, English, Physics, Chemistry, Zoology, Mathematics) and Intermediate for Academic Session 2026-27.\n\nImportant Instructions:\n1. Online registration is compulsory through the admission portal.\n2. Merit lists will be generated and published on the college portal.\n3. Bring original academic credentials, CNIC/B-Form, and paid bank receipt at the time of document verification.\n\nFor any admission queries, please contact our admission helpdesk below.`,
-        buttonText: 'Apply For Admission',
-        buttonLink: '/admission'
-      }));
-      showToast('Applied "Admissions Open" template preset!', 'success');
-    } else if (type === 'examination') {
-      setPopupNotice(prev => ({
-        ...prev,
-        title: 'Annual Examination Date Sheet & Guidelines',
-        subtitle: 'Urgent Circular for All Regular Students',
-        content: `The Examination Section has officially announced the Date Sheet and roll number slip distribution schedule for Annual Examinations 2026.\n\nImportant Guidelines:\n1. Students must collect their official roll number slips from their respective departments.\n2. Entry to the examination hall requires valid college ID and roll number slip.\n3. Mobile phones and digital gadgets are strictly prohibited inside the examination center.`,
-        buttonText: 'View Examination Circulars',
-        buttonLink: '/examination'
-      }));
-      showToast('Applied "Examination Date Sheet" template preset!', 'success');
-    } else if (type === 'emergency') {
-      setPopupNotice(prev => ({
-        ...prev,
-        title: 'Emergency College Schedule Notification',
-        subtitle: 'Official Administration Notification',
-        content: `In compliance with official directives from the Directorate of Higher Education Khyber Pakhtunkhwa, college timings and instructional sessions have been revised until further notice.\n\nStudents, faculty, and administrative staff are requested to adhere to the revised schedule. Normal academic routine will resume as scheduled.\n\nFor queries, reach out to the College Administration office.`,
-        buttonText: 'Contact Office',
-        buttonLink: '/contact'
-      }));
-      showToast('Applied "Emergency Notice" template preset!', 'success');
-    }
-  };
-
   const handleSaveHomeContent = async (event) => {
     if (event) event.preventDefault();
     setHomeContentError('');
-    const notices = noticeDraftText.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
-      const separator = line.indexOf('|');
-      if (separator < 0) return { date: '', title: '' };
-      return { date: line.slice(0, separator).trim(), title: line.slice(separator + 1).trim() };
-    });
-    const tickerAnnouncements = tickerDraftText.split('\n').map((line) => line.trim()).filter(Boolean);
-    const content = {
-      ...homeContentDraft,
-      notices,
-      tickerAnnouncements
-    };
+    const content = { ...homeContentDraft };
 
     setIsSavingHomeContent(true);
     try {
       await adminRequest('admin.homeContent.save', { homeContent: content });
-      try {
-        localStorage.setItem('casdct_homepage_notices', JSON.stringify(notices));
-      } catch (e) {
-        console.warn('LocalStorage error:', e);
-      }
       window.dispatchEvent(new Event('casdct_local_storage_updated'));
       setHomeContentDraft(content);
-      showToast('Shared homepage content and announcements saved.', 'success');
+      showToast('Homepage headline and statistics saved.', 'success');
     } catch (error) {
       console.error('Unable to save shared homepage content:', error);
       setHomeContentError(error.message || 'Homepage content could not be saved.');
@@ -1139,22 +1028,11 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
             </button>
 
             <button
-              onClick={() => handleTabSelect('popup_notice')}
-              className={`w-full flex items-center justify-between px-4 py-3 rounded-xl transition-all duration-200 text-left ${activeTab === 'popup_notice' ? 'bg-[#13485b] text-white font-semibold shadow-md' : 'text-slate-300 hover:bg-[#0a3345] hover:text-white'}`}
+              onClick={() => handleTabSelect('notice_board')}
+              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-left ${activeTab === 'notice_board' ? 'bg-[#13485b] text-white font-semibold shadow-md' : 'text-slate-300 hover:bg-[#0a3345] hover:text-white'}`}
             >
-              <div className="flex items-center gap-3">
-                <Megaphone className="w-5 h-5 text-amber-400" />
-                <span>📢 College Notice Board & Announcements</span>
-              </div>
-              {popupNotice.active ? (
-                <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                  LIVE
-                </span>
-              ) : (
-                <span className="bg-slate-700/70 text-slate-400 text-[10px] font-semibold px-2 py-0.5 rounded-full">
-                  OFF
-                </span>
-              )}
+              <Megaphone className="w-5 h-5 text-amber-400" />
+              <span>Entry Notice Board &amp; Ticker</span>
             </button>
 
             <button
@@ -1211,7 +1089,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
               {activeTab === 'fee_records' && <CreditCard className="w-6 h-6" />}
               {activeTab === 'media_gallery' && <ImageIcon className="w-6 h-6" />}
               {activeTab === 'examination_circulars' && <ClipboardList className="w-6 h-6" />}
-              {activeTab === 'popup_notice' && <Megaphone className="w-6 h-6" />}
+              {activeTab === 'notice_board' && <Megaphone className="w-6 h-6" />}
               {activeTab === 'settings' && <Settings className="w-6 h-6" />}
               {activeTab === 'help' && <HelpCircle className="w-6 h-6" />}
             </div>
@@ -1223,13 +1101,13 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                 {activeTab === 'fee_records' && 'Fee Records & Receipts'}
                 {activeTab === 'media_gallery' && 'Media Gallery Moderation'}
                 {activeTab === 'examination_circulars' && 'Examination / Circulars Management'}
-                {activeTab === 'popup_notice' && '📢 College Notice Board & Announcements'}
+                {activeTab === 'notice_board' && 'Entry Notice Board & Ticker'}
                 {activeTab === 'settings' && 'System & Portal Settings'}
                 {activeTab === 'help' && 'Help & Admin Support'}
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-                {activeTab === 'popup_notice'
-                  ? 'Manage the site-wide popup modal (Section A) and the homepage static announcements board (Section B) in one place'
+                {activeTab === 'notice_board'
+                  ? 'Update the entry notice board and announcement ticker'
                   : 'Review and moderate pending student admissions and media uploads'}
               </p>
             </div>
@@ -2240,570 +2118,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
             </div>
           )}
 
-          {/* ---------------- POPUP NOTICE BOARD TAB ---------------- */}
-          {activeTab === 'popup_notice' && (
-            <div className="w-full max-w-6xl mx-auto px-4 space-y-8">
-              
-              {/* Header Banner */}
-              <div className="bg-gradient-to-r from-[#0d3b4c] via-[#10485c] to-[#0a2e3c] rounded-2xl p-6 text-white shadow-md relative overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-                <div className="relative z-10 max-w-2xl">
-                  <div className="flex items-center gap-2 mb-2 flex-wrap">
-                    <span className="bg-amber-400/20 text-amber-300 border border-amber-400/30 text-xs font-bold px-3 py-1 rounded-full uppercase tracking-wider flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5" />
-                      Unified Announcement Center
-                    </span>
-                    {popupNotice.active ? (
-                      <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-xs font-bold px-3 py-1 rounded-full flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                        Popup Modal: Live
-                      </span>
-                    ) : (
-                      <span className="bg-slate-700/80 text-slate-300 border border-slate-600 text-xs font-medium px-3 py-1 rounded-full flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-slate-400"></span>
-                        Popup Modal: Paused
-                      </span>
-                    )}
-                  </div>
-                  <h2 className="text-xl sm:text-2xl font-bold font-serif text-white tracking-tight">
-                    📢 College Notice Board & Announcements Control
-                  </h2>
-                  <p className="text-slate-300 text-xs sm:text-sm mt-1 leading-relaxed">
-                    Manage the site-wide dynamic popup modal (Section A) and the static homepage announcements board (Section B). All changes sync instantly in real time across the portal.
-                  </p>
-                </div>
-
-                <div className="relative z-10 flex items-center gap-3 shrink-0 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => setIsPreviewModalOpen(true)}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs sm:text-sm font-bold border border-white/20 backdrop-blur-sm transition-all duration-200 cursor-pointer shadow-sm hover:shadow-md"
-                  >
-                    <Eye className="w-4 h-4 text-amber-300" />
-                    <span>Test Popup Modal</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleSavePopupNotice}
-                    disabled={isSavingPopupNotice}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white text-xs sm:text-sm font-bold shadow-lg shadow-emerald-900/30 transition-all duration-200 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
-                  >
-                    <CheckCircle className="w-4 h-4" />
-                    <span>{isSavingPopupNotice ? 'Publishing...' : 'Publish Popup Notice'}</span>
-                  </button>
-                </div>
-
-                {/* Subtle Decorative glow */}
-                <div className="absolute -right-10 -bottom-10 w-48 h-48 bg-teal-400/10 rounded-full blur-3xl pointer-events-none" />
-              </div>
-
-              {popupNoticeSaved && (
-                <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 p-4 rounded-2xl text-xs sm:text-sm font-bold flex items-center gap-2.5 shadow-sm animate-fadeIn">
-                  <CheckCircle className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span>Popup notice settings successfully published! Visitors will receive this alert upon opening the website.</span>
-                </div>
-              )}
-
-              {/* =========================================================== */}
-              {/* SECTION A — Dynamic Newsletter Popup Modal */}
-              {/* =========================================================== */}
-              <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-6 sm:p-7 shadow-sm space-y-6">
-                
-                {/* Section A Title & Quick Presets */}
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-100 dark:border-slate-800">
-                  <div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className="bg-teal-100 dark:bg-teal-950 text-teal-800 dark:text-teal-300 text-xs font-extrabold uppercase px-2.5 py-0.5 rounded-full border border-teal-300 dark:border-teal-800">
-                        Section A
-                      </span>
-                      <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
-                        Dynamic Newsletter Popup Modal (casdct_popup_notice)
-                      </h3>
-                    </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Controls the interactive alert modal that appears in the center of the screen on visitor arrival.
-                    </p>
-                  </div>
-
-                  {/* Presets */}
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[11px] font-bold uppercase text-slate-400 mr-1">Templates:</span>
-                    <button
-                      type="button"
-                      onClick={() => handleApplyNoticePreset('admissions')}
-                      className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 hover:bg-teal-100 transition-colors cursor-pointer"
-                    >
-                      🎓 Admissions Open
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleApplyNoticePreset('examination')}
-                      className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-violet-50 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800 hover:bg-violet-100 transition-colors cursor-pointer"
-                    >
-                      📝 Exam Date Sheet
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleApplyNoticePreset('emergency')}
-                      className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 transition-colors cursor-pointer"
-                    >
-                      ⚠️ Emergency
-                    </button>
-                  </div>
-                </div>
-
-                {/* Form & Live Preview Layout */}
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                  
-                  {/* Left Form: Notice Configuration (7 Cols) */}
-                  <div className="lg:col-span-7 space-y-5">
-                    
-                    {/* Active Status Switch */}
-                    <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <label className="text-sm font-bold text-slate-900 dark:text-white cursor-pointer">
-                            Active Status Switch
-                          </label>
-                          {popupNotice.active ? (
-                            <span className="bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border border-emerald-300 dark:border-emerald-800">
-                              Enabled Site-Wide
-                            </span>
-                          ) : (
-                            <span className="bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-400 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full">
-                              Disabled
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                          When turned ON, the popup notice modal automatically appears to homepage visitors on their initial session visit.
-                        </p>
-                      </div>
-
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={popupNotice.active}
-                        onClick={() => handleTogglePopupNoticeActive(!popupNotice.active)}
-                        className={`relative inline-flex h-8 w-14 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-2 ${
-                          popupNotice.active ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
-                        }`}
-                      >
-                        <span className="sr-only">Toggle notice modal</span>
-                        <span
-                          className={`pointer-events-none inline-block h-7 w-7 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
-                            popupNotice.active ? 'translate-x-6' : 'translate-x-0'
-                          }`}
-                        />
-                      </button>
-                    </div>
-
-                    {/* Notice Title */}
-                    <div>
-                      <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
-                        Notice Title <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={popupNotice.title || ''}
-                        onChange={(e) => setPopupNotice(prev => ({ ...prev, title: e.target.value }))}
-                        placeholder="e.g., Admissions Open - Fall 2026 / Examination Notice"
-                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 transition-all outline-none"
-                      />
-                    </div>
-
-                    {/* Subtitle / Urgent Red Badge */}
-                    <div>
-                      <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
-                        <span>Subtitle / Urgent Red Badge</span>
-                        <span className="text-[10px] text-slate-400 font-normal">Optional</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={popupNotice.subtitle || ''}
-                        onChange={(e) => setPopupNotice(prev => ({ ...prev, subtitle: e.target.value }))}
-                        placeholder="e.g., Important Procedure for Online Application / Urgent Notice"
-                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 transition-all outline-none"
-                      />
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 block">
-                        Renders in a high-priority red alert pill badge with glowing ping dot above the title.
-                      </span>
-                    </div>
-
-                    {/* Notice Body Content */}
-                    <div>
-                      <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
-                        Notice Body Content <span className="text-rose-500">*</span>
-                      </label>
-                      <textarea
-                        rows={6}
-                        required
-                        value={popupNotice.content || ''}
-                        onChange={(e) => setPopupNotice(prev => ({ ...prev, content: e.target.value }))}
-                        placeholder="Type detailed instructions, eligibility criteria, date schedules, or procedural guidelines here..."
-                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-3 text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 transition-all outline-none leading-relaxed"
-                      />
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 block">
-                        Smart dynamic height: displays cleanly with 0 scrollbars if text is short (3-4 lines), and auto-scrolls vertically when exceeding limit.
-                      </span>
-                    </div>
-
-                    {/* CTA Button Text & Link */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
-                          CTA Button Text
-                        </label>
-                        <input
-                          type="text"
-                          value={popupNotice.buttonText || ''}
-                          onChange={(e) => setPopupNotice(prev => ({ ...prev, buttonText: e.target.value }))}
-                          placeholder="e.g., Apply Online Now"
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 transition-all outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
-                          Target Route / URL
-                        </label>
-                        <input
-                          type="text"
-                          value={popupNotice.buttonLink || ''}
-                          onChange={(e) => setPopupNotice(prev => ({ ...prev, buttonLink: e.target.value }))}
-                          placeholder="e.g., /admission, /examination"
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 transition-all outline-none"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Contact Phone & Email */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
-                          <Phone className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-                          <span>Contact Phone Number</span>
-                        </label>
-                        <input
-                          type="text"
-                          value={popupNotice.phone || ''}
-                          onChange={(e) => setPopupNotice(prev => ({ ...prev, phone: e.target.value }))}
-                          placeholder="e.g., +92 (0963) 510111"
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 transition-all outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
-                          <Mail className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-                          <span>Inquiry Email Address</span>
-                        </label>
-                        <input
-                          type="email"
-                          value={popupNotice.email || ''}
-                          onChange={(e) => setPopupNotice(prev => ({ ...prev, email: e.target.value }))}
-                          placeholder="e.g., admissions@casdct.edu.pk"
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 transition-all outline-none"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Actions */}
-                    <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPopupNotice(DEFAULT_POPUP_NOTICE);
-                          showToast('Reset notice configuration to standard default values.', 'info');
-                        }}
-                        className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition-colors cursor-pointer"
-                      >
-                        Reset to College Defaults
-                      </button>
-
-                      <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
-                        <button
-                          type="button"
-                          onClick={() => setIsPreviewModalOpen(true)}
-                          className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-bold hover:bg-slate-50 dark:hover:bg-slate-700/60 transition-colors flex items-center gap-2 cursor-pointer"
-                        >
-                          <Eye className="w-4 h-4 text-slate-500" />
-                          <span>Preview Modal</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={handleSavePopupNotice}
-                          disabled={isSavingPopupNotice}
-                          className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-teal-700 to-emerald-600 hover:from-teal-800 hover:to-emerald-700 text-white text-xs sm:text-sm font-bold shadow-md hover:shadow-lg shadow-teal-700/25 transition-all flex items-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
-                        >
-                          <CheckCircle className="w-4 h-4" />
-                          <span>{isSavingPopupNotice ? 'Publishing...' : 'Publish & Save Notice'}</span>
-                        </button>
-                      </div>
-                    </div>
-
-                  </div>
-
-                  {/* Right Column: Live Modal Card Preview (5 Cols) */}
-                  <div className="lg:col-span-5 space-y-4">
-                    <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 rounded-2xl p-5 shadow-xs">
-                      <div className="flex items-center justify-between mb-4">
-                        <div className="flex items-center gap-2">
-                          <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></div>
-                          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                            Real-Time Visual Preview
-                          </h4>
-                        </div>
-                        <span className="text-[10px] font-medium text-slate-400">
-                          Updates live as you type
-                        </span>
-                      </div>
-
-                      {/* Rendered Modal Replica Card */}
-                      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xl overflow-hidden bg-white dark:bg-slate-950 text-left">
-                        {/* Header */}
-                        <div className="bg-gradient-to-r from-[#0d3b4c] via-[#0f4457] to-[#0a3140] p-4 text-white flex items-center justify-between">
-                          <div className="flex items-center gap-3">
-                            <div className="relative flex items-center justify-center w-8 h-8 rounded-xl bg-amber-400/20 border border-amber-400/30 text-amber-300">
-                              <Bell className="w-4 h-4" />
-                            </div>
-                            <div>
-                              <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase text-amber-300">
-                                <Sparkles className="w-2.5 h-2.5" />
-                                <span>OFFICIAL ANNOUNCEMENT</span>
-                              </div>
-                              <p className="text-[10px] text-teal-100/90 font-medium">
-                                Govt. Captain Ashfaq Shaheed Degree College, Tank
-                              </p>
-                            </div>
-                          </div>
-                          <span className="text-teal-200/60 p-1">
-                            <X className="w-4 h-4" />
-                          </span>
-                        </div>
-
-                        {/* Body */}
-                        <div className="p-4 space-y-3">
-                          {popupNotice.subtitle && (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-900">
-                              <span className="w-1.5 h-1.5 rounded-full bg-rose-600 animate-pulse"></span>
-                              <span>{popupNotice.subtitle}</span>
-                            </span>
-                          )}
-
-                          <h4 className="text-sm font-bold font-serif text-slate-900 dark:text-white leading-snug">
-                            {popupNotice.title || 'Untitled Notice'}
-                          </h4>
-
-                          <div className="max-h-36 overflow-y-auto pr-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line custom-scrollbar border-y border-slate-100 dark:border-slate-800 py-2">
-                            {popupNotice.content || 'Notice body content will be displayed here...'}
-                          </div>
-
-                          {(popupNotice.phone || popupNotice.email) && (
-                            <div className="bg-slate-50 dark:bg-slate-900 rounded-xl p-2.5 border border-slate-200/70 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-400 space-y-1">
-                              <div className="font-semibold text-slate-700 dark:text-slate-300">Helpdesk Inquiries:</div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                {popupNotice.phone && (
-                                  <span className="text-teal-700 dark:text-teal-400 font-bold flex items-center gap-1">
-                                    <Phone className="w-3 h-3" /> {popupNotice.phone}
-                                  </span>
-                                )}
-                                {popupNotice.email && (
-                                  <span className="text-teal-700 dark:text-teal-400 font-bold flex items-center gap-1">
-                                    <Mail className="w-3 h-3" /> {popupNotice.email}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Replica Footer */}
-                        <div className="bg-slate-50 dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 px-4 py-3 flex items-center justify-between gap-2">
-                          <span className="text-[10px] text-slate-400">
-                            CASDCT Portal
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <span className="text-[11px] font-semibold text-slate-500 px-2 py-1">
-                              Close
-                            </span>
-                            {popupNotice.buttonText && (
-                              <span className="bg-gradient-to-r from-teal-700 to-emerald-600 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg flex items-center gap-1 shadow-xs">
-                                <span>{popupNotice.buttonText}</span>
-                                <ExternalLink className="w-3 h-3" />
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                      </div>
-
-                      <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between text-xs text-slate-500">
-                        <span>Test modal interaction:</span>
-                        <button
-                          type="button"
-                          onClick={() => setIsPreviewModalOpen(true)}
-                          className="text-teal-700 dark:text-teal-400 font-bold hover:underline cursor-pointer flex items-center gap-1"
-                        >
-                          Launch Modal <ExternalLink className="w-3 h-3" />
-                        </button>
-                      </div>
-
-                    </div>
-                  </div>
-
-                </div>
-
-              </div>
-
-              {/* =========================================================== */}
-              {/* SECTION B — Homepage Static Notice Board */}
-              {/* =========================================================== */}
-              <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
-                {/* Section Header */}
-                <div className="bg-gradient-to-r from-slate-800 via-slate-800 to-slate-900 px-6 py-5 text-white flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className="bg-teal-500/20 text-teal-300 border border-teal-500/30 text-xs font-extrabold uppercase px-2.5 py-0.5 rounded-full">
-                        Section B
-                      </span>
-                      <h3 className="text-base sm:text-lg font-bold font-serif text-white">
-                        Homepage Static Notice Board (casdct_homepage_notices)
-                      </h3>
-                    </div>
-                    <p className="text-slate-300 text-xs mt-1 leading-relaxed">
-                      Controls the static "Latest Announcements" card on the Home Page. Entries follow the format <code className="bg-white/10 px-1.5 py-0.5 rounded font-mono text-teal-300">YYYY-MM-DD|Notice Title</code>.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleSaveHomeContent}
-                    disabled={isSavingHomeContent}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white text-xs sm:text-sm font-bold shadow-lg transition-all duration-200 cursor-pointer disabled:opacity-60 disabled:cursor-wait shrink-0"
-                  >
-                    <CheckCircle className="w-4 h-4" />
-                    <span>{isSavingHomeContent ? 'Saving...' : 'Save & Publish Notice Board'}</span>
-                  </button>
-                </div>
-
-                <div className="p-6 sm:p-7 space-y-6">
-                  {homeContentError && (
-                    <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-semibold text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">{homeContentError}</p>
-                  )}
-
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                    
-                    {/* Left Form: Inputs (7 Cols) */}
-                    <div className="lg:col-span-7 space-y-5">
-                      {/* Notice Board Textarea */}
-                      <div>
-                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
-                          <span className="flex items-center gap-1.5">
-                            <Bell className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-                            Homepage Announcement Entries
-                          </span>
-                          <span className="text-[10px] text-slate-400 font-normal">one per line</span>
-                        </label>
-                        <textarea
-                          rows={8}
-                          value={noticeDraftText}
-                          onChange={(event) => setNoticeDraftText(event.target.value)}
-                          placeholder={`2026-10-05|Admissions Open for Session 2026–27\n2026-09-20|Annual Examination Date Sheet Published\n2026-09-01|Merit List Now Available Online`}
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-3 text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 outline-none leading-relaxed transition-all font-mono"
-                        />
-                        <span className="mt-1.5 block text-[11px] text-slate-500 dark:text-slate-400">
-                          Format: <code className="text-teal-600 dark:text-teal-400 font-mono font-bold">YYYY-MM-DD|Notice Title</code>. Saves to <code className="text-teal-600 dark:text-teal-400 font-mono">casdct_homepage_notices</code>.
-                        </span>
-                      </div>
-
-                      {/* Ticker Announcements */}
-                      <div>
-                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
-                          <span className="flex items-center gap-1.5">
-                            <Megaphone className="w-3.5 h-3.5 text-amber-500" />
-                            Scrolling Ticker Announcements
-                          </span>
-                          <span className="text-[10px] text-slate-400 font-normal">one per line</span>
-                        </label>
-                        <textarea
-                          rows={4}
-                          value={tickerDraftText}
-                          onChange={(event) => setTickerDraftText(event.target.value)}
-                          placeholder="One public announcement per line"
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-3 text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 outline-none leading-relaxed transition-all"
-                        />
-                        <span className="mt-1.5 block text-[11px] text-slate-500 dark:text-slate-400">
-                          Appears in the scrolling announcement ticker bar at the top of the portal.
-                        </span>
-                      </div>
-
-                      {/* Action buttons */}
-                      <div className="pt-2 flex items-center justify-between flex-wrap gap-3">
-                        <span className="text-xs text-slate-500 dark:text-slate-400">Syncs immediately across all homepage visitor sessions.</span>
-                        <button
-                          type="button"
-                          onClick={handleSaveHomeContent}
-                          disabled={isSavingHomeContent}
-                          className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-teal-700 to-emerald-600 hover:from-teal-800 hover:to-emerald-700 text-white text-xs sm:text-sm font-bold shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
-                        >
-                          <CheckCircle className="w-4 h-4" />
-                          <span>{isSavingHomeContent ? 'Saving Notice Board...' : 'Save & Publish Notice Board'}</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Right Column: Live Homepage Card Replica Preview (5 Cols) */}
-                    <div className="lg:col-span-5 space-y-4">
-                      <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 rounded-2xl p-5 shadow-xs">
-                        <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-200 dark:border-slate-700">
-                          <div className="flex items-center gap-2">
-                            <Bell className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
-                              Homepage Card Preview
-                            </h4>
-                          </div>
-                          <span className="text-[10px] font-bold text-teal-700 dark:text-teal-300 uppercase bg-teal-100/70 dark:bg-slate-900 px-2.5 py-0.5 rounded-full">
-                            Notice Board
-                          </span>
-                        </div>
-
-                        <div className="space-y-3 max-h-80 overflow-y-auto custom-scrollbar pr-1">
-                          {noticeDraftText.split('\n').filter(l => l.trim()).length === 0 ? (
-                            <p className="text-xs text-slate-400 italic text-center py-6">
-                              No announcements entered yet. Enter items in format YYYY-MM-DD|Title to preview.
-                            </p>
-                          ) : (
-                            noticeDraftText
-                              .split('\n')
-                              .map(l => l.trim())
-                              .filter(Boolean)
-                              .map((line, idx) => {
-                                const sep = line.indexOf('|');
-                                const d = sep >= 0 ? line.slice(0, sep).trim() : 'Today';
-                                const t = sep >= 0 ? line.slice(sep + 1).trim() : line;
-                                return (
-                                  <div key={idx} className="flex items-center gap-3 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 shadow-xs">
-                                    <div className="w-16 h-12 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 flex flex-col items-center justify-center shrink-0 border border-teal-100 dark:border-teal-900/60">
-                                      <span className="text-[9px] font-bold uppercase">{d}</span>
-                                    </div>
-                                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200 leading-snug line-clamp-2">
-                                      {t}
-                                    </span>
-                                  </div>
-                                );
-                              })
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                  </div>
-
-                </div>
-              </div>
-
-            </div>
-          )}
+          {activeTab === 'notice_board' && <NoticeBoardAdmin showToast={showToast} />}
 
           {/* ---------------- SETTINGS TAB ---------------- */}
           {activeTab === 'settings' && (
@@ -3258,16 +2573,6 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
 
         </div>
       </main>
-
-      {/* Interactive Fullscreen Notice Modal Preview for Admin */}
-      {isPreviewModalOpen && (
-        <NoticeModal
-          notice={popupNotice}
-          isOpen={isPreviewModalOpen}
-          onClose={() => setIsPreviewModalOpen(false)}
-          isPreview={true}
-        />
-      )}
 
     </div>
   );

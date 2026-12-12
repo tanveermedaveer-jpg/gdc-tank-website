@@ -6,39 +6,28 @@ import {
   Check,
   FileText,
   Globe,
+  Mail,
   MapPin,
   Megaphone,
   Phone
 } from 'lucide-react';
-import { COLLEGE_PHONE, resolveCollegePhone } from '../lib/contactDetails';
-import { subscribeLocalData } from '../lib/adminApi';
+import { subscribeHomeContent } from '../lib/adminApi';
 import { markNoticeDismissed } from '../lib/noticeModalSession';
+import {
+  DEFAULT_NOTICE_BOARD_CONTENT,
+  normalizeNoticeBoardContent
+} from '../lib/siteContentDefaults';
 import logoImg from '../assets/logo.jpg';
 import './Home.css';
 
-const guidelines = [
-  'Students must collect their official roll number slips from their respective departments.',
-  'Entry to the examination hall requires a valid college ID and roll number slip.',
-  'Mobile phones and digital gadgets are strictly prohibited inside the examination centre.',
-  'Online admission applications must be completed and submitted before the deadline.'
-];
-
-const admissionInstructions = [
-  'آن لائن داخلہ فارم پُر کرنے سے پہلے تمام معلومات غور سے پڑھیں۔',
-  'نام اور دیگر کوائف میٹرک سرٹیفکیٹ کے مطابق درج کریں۔',
-  'درست فون نمبر اور ای میل ایڈریس فراہم کرنا ضروری ہے۔',
-  'درخواست کے ساتھ مطلوبہ دستاویزات کی واضح نقول جمع کریں۔',
-  'درخواست مکمل کرنے کے بعد معلومات کی تصدیق کرکے مقررہ تاریخ سے پہلے جمع کریں۔'
-];
-
 export default function NoticeBoard() {
-  const [admissionPhone, setAdmissionPhone] = useState(COLLEGE_PHONE);
+  const [noticeBoard, setNoticeBoard] = useState(DEFAULT_NOTICE_BOARD_CONTENT);
 
   useEffect(() => {
     window.scrollTo(0, 0);
-    return subscribeLocalData('settings', (settings) => {
-      setAdmissionPhone(resolveCollegePhone(settings.phone));
-    }, (error) => console.error('Unable to load local college contact details:', error));
+    return subscribeHomeContent((content) => {
+      setNoticeBoard(normalizeNoticeBoardContent(content.noticeBoard, content.tickerAnnouncements));
+    });
   }, []);
 
   return (
@@ -81,31 +70,29 @@ export default function NoticeBoard() {
             </header>
 
             <div className="portal-card-content">
-              <span className="portal-urgent">Urgent notice for applicants &amp; students</span>
-              <h2>Annual Examination Date Sheet &amp; Guidelines &amp; BS Admission 2026-2027</h2>
-              <p className="portal-intro">
-                The College Examination Section and Admission Directorate have officially announced the date sheet,
-                roll number slip distribution, and online BS admission schedule for Session 2026-2027.
-              </p>
+              <span className="portal-urgent">{noticeBoard.urgentLabel}</span>
+              <h2>{noticeBoard.title}</h2>
+              <p className="portal-intro">{noticeBoard.summary}</p>
 
               <h3 className="portal-guidelines-title">Important Guidelines:</h3>
               <ul className="portal-guidelines">
-                {guidelines.map((item) => (
-                  <li key={item}><Check aria-hidden="true" size={15} /><span>{item}</span></li>
+                {noticeBoard.guidelines.map((item, index) => (
+                  <li key={`${index}-${item}`}><Check aria-hidden="true" size={15} /><span>{item}</span></li>
                 ))}
               </ul>
 
               <div className="portal-contact-bar">
-                <a href={`tel:${admissionPhone.replace(/[^\d+]/g, '')}`}><Phone size={14} /> <span>Helpdesk &amp; Inquiries: <b>{admissionPhone}</b></span></a>
-                <a href="https://gdc.tank.pk" target="_blank" rel="noreferrer"><Globe size={14} /> <span>gdc.tank.pk</span></a>
-                <span><MapPin size={14} /> <span>College Campus, Tank</span></span>
+                <a href={`tel:${noticeBoard.helpdeskPhone.replace(/[^\d+]/g, '')}`}><Phone size={14} /> <span>Helpdesk &amp; Inquiries: <b>{noticeBoard.helpdeskPhone}</b></span></a>
+                <a href={`mailto:${noticeBoard.helpdeskEmail}`}><Mail size={14} /> <span>{noticeBoard.helpdeskEmail}</span></a>
+                <a href={`https://${noticeBoard.website.replace(/^https?:\/\//, '')}`} target="_blank" rel="noreferrer"><Globe size={14} /> <span>{noticeBoard.website}</span></a>
+                <span><MapPin size={14} /> <span>{noticeBoard.campus}</span></span>
               </div>
 
               <div className="portal-card-actions">
                 <Link to="/apply" className="portal-button portal-button-primary">
-                  Apply Online Now <ArrowRight size={16} aria-hidden="true" />
+                  {noticeBoard.applyButtonLabel} <ArrowRight size={16} aria-hidden="true" />
                 </Link>
-                <Link to="/home" onClick={markNoticeDismissed} className="portal-button portal-button-outline">Continue to Home Page</Link>
+                <Link to="/home" onClick={markNoticeDismissed} className="portal-button portal-button-outline">{noticeBoard.homeButtonLabel}</Link>
               </div>
             </div>
           </article>
@@ -120,13 +107,13 @@ export default function NoticeBoard() {
             <div className="portal-instructions-content" dir="rtl" lang="ur">
               <h3>ضروری ہدایات</h3>
               <ol>
-                {admissionInstructions.map((item, index) => (
-                  <li key={item}><span className="portal-instruction-number">{index + 1}</span><span>{item}</span></li>
+                {noticeBoard.instructions.map((item, index) => (
+                  <li key={`${index}-${item}`}><span className="portal-instruction-number">{index + 1}</span><span>{item}</span></li>
                 ))}
               </ol>
               <div className="portal-deadline">
-                <span>داخلہ کی آخری تاریخ: جولائی 2026</span>
-                <span lang="en" dir="ltr">Last Date to Apply: July 2026</span>
+                <span>{noticeBoard.deadlineUrdu}</span>
+                <span lang="en" dir="ltr">{noticeBoard.deadlineEnglish}</span>
               </div>
             </div>
           </article>

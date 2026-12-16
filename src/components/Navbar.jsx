@@ -4,6 +4,18 @@ import { Menu, X, ChevronDown } from 'lucide-react';
 import logoImg from '../assets/logo.jpg';
 import { useLanguage } from '../context/LanguageContext';
 
+const admissionPrograms = [
+  { section: 'Intermediate', label: 'F.A (Arts & Humanities)', program: 'F.A (Arts & Humanities)' },
+  { section: 'Intermediate', label: 'F.Sc Pre-Medical', program: 'F.Sc Pre-Medical' },
+  { section: 'Intermediate', label: 'F.Sc Pre-Engineering', program: 'F.Sc Pre-Engineering' },
+  { section: 'Intermediate', label: 'ICS (Computer Science)', program: 'ICS (Computer Science)' },
+  { section: 'BS 4-Year', label: 'BS Computer Science', program: 'BS Computer Science' },
+  { section: 'BS 4-Year', label: 'BS Chemistry', program: 'BS Chemistry' },
+  { section: 'BS 4-Year', label: 'BS Physics', program: 'BS Physics' },
+  { section: 'BS 4-Year', label: 'BS English', program: 'BS English' },
+  { section: 'BS 4-Year', label: 'BS Political Science', program: 'BS Political Science' }
+];
+
 export default function Navbar() {
   const { language, t } = useLanguage();
   const location = useLocation();
@@ -11,13 +23,16 @@ export default function Navbar() {
   const [isOpen, setIsOpen] = useState(false);
   const [aboutDropdown, setAboutDropdown] = useState(false);
   const [academicsDropdown, setAcademicsDropdown] = useState(false);
+  const [admissionDropdown, setAdmissionDropdown] = useState(false);
 
   // Mobile dropdown states ke liye alag se states
   const [mobileAboutOpen, setMobileAboutOpen] = useState(false);
   const [mobileAcademicsOpen, setMobileAcademicsOpen] = useState(false);
+  const [mobileAdmissionOpen, setMobileAdmissionOpen] = useState(false);
 
   const aboutRef = useRef(null);
   const academicsRef = useRef(null);
+  const admissionRef = useRef(null);
 
   // Dropdown ke bahar click karne par band karne ke liye
   useEffect(() => {
@@ -27,6 +42,9 @@ export default function Navbar() {
       }
       if (academicsRef.current && !academicsRef.current.contains(event.target)) {
         setAcademicsDropdown(false);
+      }
+      if (admissionRef.current && !admissionRef.current.contains(event.target)) {
+        setAdmissionDropdown(false);
       }
     };
     document.addEventListener('mousedown', handleOutsideClick);
@@ -38,8 +56,10 @@ export default function Navbar() {
     setIsOpen(false);
     setAboutDropdown(false);
     setAcademicsDropdown(false);
+    setAdmissionDropdown(false);
     setMobileAboutOpen(false);
     setMobileAcademicsOpen(false);
+    setMobileAdmissionOpen(false);
   }, [location.pathname]);
 
   return (
@@ -158,9 +178,56 @@ export default function Navbar() {
               )}
             </div>
 
-            <Link to="/admission" className="px-2 py-2 rounded-lg text-slate-700 hover:text-teal-700 hover:bg-slate-50 transition-colors whitespace-nowrap">
-              {t('admission')}
-            </Link>
+            <div className="relative" ref={admissionRef}>
+              <button
+                type="button"
+                aria-expanded={admissionDropdown}
+                onClick={() => {
+                  setAdmissionDropdown(!admissionDropdown);
+                  setAboutDropdown(false);
+                  setAcademicsDropdown(false);
+                }}
+                className="flex items-center gap-1 px-2 py-2 rounded-lg text-slate-700 hover:text-teal-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
+              >
+                {t('admission')}
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${admissionDropdown ? 'rotate-180' : ''}`} />
+              </button>
+              {admissionDropdown && (
+                <div className="absolute left-1/2 top-full z-50 mt-2 w-[min(94vw,42rem)] -translate-x-1/2 overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
+                  <div className="mb-4 flex flex-wrap gap-2 border-b border-slate-100 pb-4">
+                    <Link to="/admission" onClick={() => setAdmissionDropdown(false)} className="rounded-lg bg-teal-50 px-3 py-2 text-xs font-bold text-teal-800 hover:bg-teal-100">
+                      Admission Overview
+                    </Link>
+                    <Link to="/apply" onClick={() => setAdmissionDropdown(false)} className="rounded-lg bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800">
+                      Apply Online
+                    </Link>
+                    <Link to="/merit-list" onClick={() => setAdmissionDropdown(false)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">
+                      All Merit Lists
+                    </Link>
+                  </div>
+                  <div className="grid gap-5 sm:grid-cols-2">
+                    {['Intermediate', 'BS 4-Year'].map((section) => (
+                      <div key={section}>
+                        <h3 className="mb-2 text-[10px] font-extrabold uppercase tracking-wider text-teal-700">{section} Programs</h3>
+                        <div className="space-y-1">
+                          {admissionPrograms.filter((item) => item.section === section).map((item) => (
+                            <Link
+                              key={item.program}
+                              to={`/merit-list?program=${encodeURIComponent(item.program)}`}
+                              onClick={() => setAdmissionDropdown(false)}
+                              className="block rounded-lg px-3 py-2 text-xs font-medium text-slate-700 hover:bg-teal-50 hover:text-teal-800"
+                            >
+                              {item.label} Merit List
+                            </Link>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-4 border-t border-slate-100 pt-3 text-[10px] font-medium text-slate-400">Academic Session 2026-27</p>
+                </div>
+              )}
+            </div>
             <Link to="/departments" className="px-2 py-2 rounded-lg text-slate-700 hover:text-teal-700 hover:bg-slate-50 transition-colors whitespace-nowrap">
               {t('departments')}
             </Link>
@@ -194,8 +261,11 @@ export default function Navbar() {
           {/* Mobile Menu Button */}
           <div className="flex lg:hidden items-center">
             <button
+              type="button"
               onClick={() => setIsOpen(!isOpen)}
               className="p-2 rounded-lg text-slate-700 hover:bg-slate-100 focus:outline-none"
+              aria-label={isOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={isOpen}
             >
               {isOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
             </button>
@@ -281,9 +351,39 @@ export default function Navbar() {
             )}
           </div>
 
-          <Link to="/admission" onClick={() => setIsOpen(false)} className="block px-3 py-2 rounded-lg text-sm font-medium text-slate-700 hover:bg-teal-50 hover:text-teal-700">
-            {t('admission')}
-          </Link>
+          <div>
+            <button
+              type="button"
+              aria-expanded={mobileAdmissionOpen}
+              onClick={() => setMobileAdmissionOpen(!mobileAdmissionOpen)}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium text-slate-700 hover:bg-teal-50 hover:text-teal-700"
+            >
+              <span>{t('admission')}</span>
+              <ChevronDown className={`w-4 h-4 transition-transform ${mobileAdmissionOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {mobileAdmissionOpen && (
+              <div className="ml-3 space-y-1 border-l-2 border-teal-100 pl-6 pt-1">
+                <Link to="/admission" onClick={() => setIsOpen(false)} className="block py-1.5 text-xs font-semibold text-slate-700 hover:text-teal-700">Admission Overview</Link>
+                <Link to="/apply" onClick={() => setIsOpen(false)} className="block py-1.5 text-xs font-semibold text-teal-700 hover:text-teal-800">Apply Online</Link>
+                <Link to="/merit-list" onClick={() => setIsOpen(false)} className="block py-1.5 text-xs font-semibold text-slate-700 hover:text-teal-700">All Merit Lists</Link>
+                {['Intermediate', 'BS 4-Year'].map((section) => (
+                  <div key={section} className="pt-2">
+                    <p className="pb-1 text-[10px] font-extrabold uppercase tracking-wider text-teal-700">{section} Programs</p>
+                    {admissionPrograms.filter((item) => item.section === section).map((item) => (
+                      <Link
+                        key={item.program}
+                        to={`/merit-list?program=${encodeURIComponent(item.program)}`}
+                        onClick={() => setIsOpen(false)}
+                        className="block py-1.5 text-xs text-slate-600 hover:text-teal-700"
+                      >
+                        {item.label} Merit List
+                      </Link>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
           <Link to="/departments" onClick={() => setIsOpen(false)} className="block px-3 py-2 rounded-lg text-sm font-medium text-slate-700 hover:bg-teal-50 hover:text-teal-700">
             {t('departments')}
           </Link>

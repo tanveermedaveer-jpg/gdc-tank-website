@@ -109,7 +109,7 @@ export default function PaymentGateway() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/') && file.type !== 'application/pdf') {
+    if (!['image/jpeg', 'image/png', 'application/pdf'].includes(file.type)) {
       setFormError(lang === 'ur' ? 'صرف تصویری فائل (JPG, PNG) یا PDF منتخب کریں۔' : 'Please select an image file (JPG, PNG) or PDF.');
       return;
     }
@@ -612,7 +612,7 @@ export default function PaymentGateway() {
                   <input
                     type="file"
                     required={!receiptFile}
-                    accept="image/*,.pdf"
+                    accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
                     onChange={handleFileChange}
                     className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                   />

@@ -1,16 +1,19 @@
 # Government Captain Ashfaq Shaheed Degree College, Tank
 
-## Admin authentication
+## Admissions and merit lists
 
-Admin login is currently a browser-only prototype. The default username and password are defined in `src/lib/adminApi.js`; Dashboard Settings can optionally replace them for the current browser. A successful login stores the session marker and username in `localStorage`, so it survives a page refresh. Logout removes that session state. The login flow does not call an API, database, or external authentication service.
+Online admission applications, payment verification details, and published merit lists are stored in the browser. Application and published-list records use `localStorage`; receipt images and generated PDFs use IndexedDB. No external database, environment variables, migration, or backend service is required.
 
-This is **not secure authentication**: frontend credentials are visible to visitors, and `localStorage` can be edited by anyone using the browser. Do not use this mode to protect sensitive data or deploy the admin dashboard as a securely restricted service. Replace these local checks with server-side authentication before production use.
+The browser-local admin login retains the project's existing default credentials:
+
+- Username: `Shabir Ahmad`
+- Password: `122011577`
+
+This login is only a convenience barrier, not secure authentication. Browser storage and frontend credentials can be read or changed by anyone with access to the site. Browser-local data is not shared between visitors, devices, browser profiles, or Vercel deployments, and can be removed by clearing site data. Use this mode for local/demo workflows only; do not use it to process real confidential student information or as a shared production admissions system.
 
 ## Portal data limitations
 
-Admissions, fee records, faculty, gallery files, circulars, homepage content, and institutional settings use IndexedDB in the current browser profile. They do not synchronize between browsers or devices, and browser-local portal records are not protected by server-side authorization. Clearing browser/site data or losing the device can erase them; keep important records in a separate secure backup. Previously remote-only Firebase/Supabase records are not imported.
-
-Browser storage quotas vary. Gallery images/videos are limited to 5 MB per file, receipts to 5 MB, and circular PDFs to 10 MB.
+Admissions, fee receipts, published merit lists, faculty, gallery files, circulars, homepage content, and institutional settings remain in browser-local storage. Different visitors cannot see submissions or published lists saved by another browser. Keep important records backed up outside the browser. Gallery images/videos are limited to 5 MB per file, receipts to 5 MB, and circular PDFs to 10 MB.
 
 ## Development
 

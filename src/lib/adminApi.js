@@ -5,6 +5,18 @@ import {
   DEFAULT_NOTICE_BOARD_CONTENT,
   normalizeNoticeBoardContent
 } from './siteContentDefaults';
+import { signOutLocalAdmin } from './adminAuth';
+import {
+  clearOnlineAdmissions,
+  deleteOnlineAdmission,
+  fetchAdminAdmissions,
+  fetchPublishedMeritLists,
+  submitAdmissionPayment,
+  submitOnlineAdmission,
+  subscribePublishedMeritLists,
+  subscribeAdminAdmissions,
+  updateOnlineAdmission
+} from './meritLists';
 
 export const MAX_CIRCULAR_SIZE_BYTES = 10 * 1024 * 1024;
 
@@ -259,56 +271,6 @@ export const DEFAULT_POPUP_NOTICE = {
   email: 'admissions@casdct.edu.pk'
 };
 
-// Default Sample Admissions
-const DEFAULT_ADMISSIONS = [
-  {
-    regId: 'CASDCT-10255',
-    fullName: 'Muhammad Usman Khan',
-    fatherName: 'Ahmad Khan',
-    program: 'BS Computer Science',
-    matricMarks: '945',
-    matricTotal: '1100',
-    meritPct: '85.9',
-    status: 'approved',
-    isPaid: true,
-    feeVerified: true,
-    paymentStatus: 'Payment verified · EasyPaisa (TRX: 8941205)',
-    paymentMethod: 'EasyPaisa',
-    trxId: '8941205',
-    submittedAt: '2026-09-10'
-  },
-  {
-    regId: 'CASDCT-10256',
-    fullName: 'Hamza Tariq',
-    fatherName: 'Tariq Mehmood',
-    program: 'FSc Pre-Medical',
-    matricMarks: '980',
-    matricTotal: '1100',
-    meritPct: '89.1',
-    status: 'pending',
-    isPaid: true,
-    feeVerified: false,
-    paymentStatus: 'Payment submitted · pending verification',
-    paymentMethod: 'Bank Deposit',
-    trxId: '7721094',
-    submittedAt: '2026-09-12'
-  },
-  {
-    regId: 'CASDCT-10257',
-    fullName: 'Bilal Ahmad',
-    fatherName: 'Saeed Ahmad',
-    program: 'FSc Pre-Engineering',
-    matricMarks: '915',
-    matricTotal: '1100',
-    meritPct: '83.2',
-    status: 'pending',
-    isPaid: false,
-    feeVerified: false,
-    paymentStatus: 'Pending',
-    submittedAt: '2026-09-14'
-  }
-];
-
 // Normalization Helpers
 export const normalizeMediaItem = (item) => {
   if (!item) return null;
@@ -380,27 +342,6 @@ export const getAdmissionFeeAmount = (admission) => {
   return amount === undefined ? '' : amount;
 };
 
-export const normalizeAdmissionItem = (item) => {
-  if (!item) return null;
-  const feeVerified = item.feeVerified === true;
-  const feeAmount = getAdmissionFeeAmount(item);
-  return {
-    ...item,
-    regId: item.regId || item.id || item.student_id || ('CASDCT-' + Math.floor(100000 + Math.random() * 900000)),
-    fullName: item.fullName || item.name || 'Applicant',
-    fatherName: item.fatherName || item.father_name || '',
-    program: item.program || 'BS Program',
-    meritPct: item.meritPct || item.merit_pct || '75',
-    status: item.status || 'pending',
-    isPaid: item.isPaid === true || feeVerified || Boolean(item.trxId),
-    feeVerified,
-    ...(feeAmount !== '' ? { feeAmount } : {}),
-    paymentStatus: item.paymentStatus || (feeVerified ? 'Verified' : 'Pending'),
-    feeSlipUrl: item.feeSlipUrl || item.feeSlipPath || '',
-    feeSlipName: item.feeSlipName || item.filename || ''
-  };
-};
-
 // LocalStorage helpers
 const getStoredData = (key, fallback = []) => {
   try {
@@ -417,7 +358,7 @@ const getStoredData = (key, fallback = []) => {
 const setStoredData = (key, data) => {
   try {
     localStorage.setItem(key, JSON.stringify(data));
-    window.dispatchEvent(new Event('casdct_local_storage_updated'));
+    window.dispatchEvent(new CustomEvent('casdct_local_storage_updated', { detail: { key } }));
     return true;
   } catch (err) {
     console.error(`Error writing ${key} to localStorage:`, err);
@@ -517,23 +458,23 @@ export const publicFileUrl = (file) => getLocalFileUrl(file);
 export const localFileUrl = (file) => getLocalFileUrl(file);
 
 export const getAdminSessionUsername = () => localStorage.getItem('casdct_admin_name') || localStorage.getItem('adminUser') || 'Admin';
-export const signOutAdmin = () => {
-  localStorage.removeItem('casdct_is_logged_in');
-  localStorage.removeItem('adminUser');
-};
+export const signOutAdmin = signOutLocalAdmin;
 
 // Main Admin Request Handler
 export const adminRequest = async (action, payload = {}) => {
   if (action === 'admin.bootstrap') {
-    const rawAdmissions = getStoredData(STORAGE_KEYS.ADMISSIONS, DEFAULT_ADMISSIONS);
     const rawGallery = getStoredData(STORAGE_KEYS.GALLERY, DEFAULT_GALLERY_ITEMS);
     const rawFaculty = getStoredData(STORAGE_KEYS.FACULTY, DEFAULT_FACULTY_MEMBERS);
     const rawNotices = getStoredData(STORAGE_KEYS.NOTICES, []);
     const rawSettings = getStoredData(STORAGE_KEYS.SETTINGS, DEFAULT_SETTINGS);
 
+    const admissions = await fetchAdminAdmissions();
+    const publishedMeritLists = await fetchPublishedMeritLists();
+
     return {
       username: getAdminSessionUsername(),
-      admissions: (Array.isArray(rawAdmissions) && rawAdmissions.length > 0 ? rawAdmissions : DEFAULT_ADMISSIONS).map(normalizeAdmissionItem),
+      admissions,
+      publishedMeritLists,
       gallery: (Array.isArray(rawGallery) && rawGallery.length > 0 ? rawGallery : DEFAULT_GALLERY_ITEMS).map(normalizeMediaItem),
       faculty: (Array.isArray(rawFaculty) ? rawFaculty : DEFAULT_FACULTY_MEMBERS).map(normalizeFacultyItem),
       circulars: Array.isArray(rawNotices) ? rawNotices : DEFAULT_CIRCULAR_ITEMS,
@@ -619,51 +560,17 @@ export const adminRequest = async (action, payload = {}) => {
 
   // Admissions management
   if (action === 'admin.admission.update') {
-    const list = getStoredData(STORAGE_KEYS.ADMISSIONS, DEFAULT_ADMISSIONS);
-    const updated = list.map((item) => {
-      if (item.regId !== payload.regId) return item;
-      const updatedItem = { ...item, ...payload };
-      if (Object.prototype.hasOwnProperty.call(payload, 'feeAmount')) {
-        const rawAmount = payload.feeAmount;
-        if (rawAmount === '' || rawAmount === null || rawAmount === undefined) {
-          updatedItem.feeAmount = '';
-          delete updatedItem.paymentAmount;
-          delete updatedItem.payment_amount;
-          delete updatedItem.fee_amount;
-          delete updatedItem.amount;
-        } else {
-          const amount = Number(rawAmount);
-          if (!Number.isFinite(amount) || amount < 0) {
-            throw new Error('Fee amount must be a non-negative number.');
-          }
-          updatedItem.feeAmount = amount;
-          updatedItem.paymentAmount = amount;
-          delete updatedItem.payment_amount;
-          delete updatedItem.fee_amount;
-          delete updatedItem.amount;
-        }
-      }
-      return updatedItem;
-    });
-    if (!setStoredData(STORAGE_KEYS.ADMISSIONS, updated)) {
-      throw new Error('The admission payment details could not be saved in this browser.');
-    }
-    const updatedItem = updated.find(item => item.regId === payload.regId);
-    return updatedItem ? normalizeAdmissionItem(updatedItem) : { success: true };
+    return updateOnlineAdmission(payload.regId, payload);
   }
 
   // Delete a single admission record
   if (action === 'admin.admission.delete') {
-    const list = getStoredData(STORAGE_KEYS.ADMISSIONS, DEFAULT_ADMISSIONS);
-    const updated = list.filter(item => item.regId !== payload.regId);
-    setStoredData(STORAGE_KEYS.ADMISSIONS, updated);
-    return { success: true };
+    return deleteOnlineAdmission(payload.regId);
   }
 
   // Clear all admission records
   if (action === 'admin.admissions.clear') {
-    setStoredData(STORAGE_KEYS.ADMISSIONS, []);
-    return { success: true };
+    return clearOnlineAdmissions();
   }
 
   // Circulars
@@ -696,18 +603,6 @@ export const adminRequest = async (action, payload = {}) => {
     if (newSettings.fee_bs !== undefined) localStorage.setItem('casdct_fee_bs', String(newSettings.fee_bs));
     if (newSettings.payment_instructions) localStorage.setItem('casdct_payment_instructions', newSettings.payment_instructions);
     return newSettings;
-  }
-
-  // Credentials
-  if (action === 'auth.credentials.update') {
-    if (payload.username) {
-      localStorage.setItem('casdct_admin_name', payload.username);
-      localStorage.setItem('adminUser', payload.username);
-    }
-    if (payload.password) {
-      localStorage.setItem('casdct_admin_pass', payload.password);
-    }
-    return { success: true };
   }
 
   // Popup Notice Settings
@@ -840,6 +735,12 @@ export const adminFileRequest = async (action, payload = {}, file) => {
 
 // Public File Request (visitor gallery upload, online admission form)
 export const publicFileRequest = async (action, payload = {}, file) => {
+  if (action === 'public.admission.submit') {
+    return submitOnlineAdmission(payload);
+  }
+  if (action === 'public.payment.submit' || action === 'user.payment.verify') {
+    return submitAdmissionPayment(payload, file);
+  }
   let fileData = '';
   if (file) {
     fileData = await compressImageFile(file);
@@ -878,89 +779,16 @@ export const publicFileRequest = async (action, payload = {}, file) => {
     return { success: true, item: newItem };
   }
 
-  if (action === 'public.admission.submit' || payload.table === 'admissions') {
-    const list = getStoredData(STORAGE_KEYS.ADMISSIONS, DEFAULT_ADMISSIONS);
-    const studentId = payload.student_id || ('CASDCT-' + Math.floor(100000 + Math.random() * 900000));
-    
-    const marksObt = Number(payload.obtained_marks || payload.matricMarks || 800);
-    const marksTotal = Number(payload.total_marks || payload.matricTotal || 1100);
-    const calcMerit = marksTotal > 0 ? ((marksObt / marksTotal) * 100).toFixed(1) : '75.0';
-
-    const newAdmission = normalizeAdmissionItem({
-      regId: studentId,
-      fullName: payload.name || payload.fullName || 'Student Applicant',
-      fatherName: payload.father_name || payload.fatherName || '',
-      phone: payload.phone || payload.mobile || '',
-      program: payload.program || 'BS Program',
-      discipline: payload.discipline || '',
-      matricMarks: String(marksObt),
-      matricTotal: String(marksTotal),
-      meritPct: payload.meritPct || calcMerit,
-      status: 'pending',
-      feeSlipUrl: fileData || '',
-      feeSlipName: file?.name || '',
-      isPaid: Boolean(fileData),
-      feeVerified: false,
-      paymentStatus: fileData ? 'Fee Slip Uploaded · Pending Verification' : 'Pending',
-      submittedAt: new Date().toISOString().split('T')[0]
+  if (payload.table === 'admissions') {
+    return submitOnlineAdmission({
+      ...payload,
+      applicationId: payload.applicationId || payload.student_id,
+      studentName: payload.studentName || payload.fullName || payload.name,
+      fatherName: payload.fatherName || payload.father_name,
+      programLevel: payload.programLevel || payload.programType || 'Intermediate',
+      marksObtained: payload.marksObtained || payload.obtained_marks || payload.matricMarks,
+      marksTotal: payload.marksTotal || payload.total_marks || payload.matricTotal
     });
-
-    list.unshift(newAdmission);
-    setStoredData(STORAGE_KEYS.ADMISSIONS, list);
-    return { success: true, regId: studentId };
-  }
-
-  // Payment Verification Submission
-  if (action === 'public.payment.submit' || action === 'user.payment.verify') {
-    const list = getStoredData(STORAGE_KEYS.ADMISSIONS, DEFAULT_ADMISSIONS);
-    const studentId = payload.student_id || payload.regId || payload.studentId || ('CASDCT-' + Math.floor(100000 + Math.random() * 900000));
-    const trxId = payload.trxId || payload.trx_id || '';
-    const feeAmount = Number(payload.amount || payload.feeAmount || 300);
-
-    const existingIndex = list.findIndex(item => item.regId === studentId || item.id === studentId);
-    let updatedAdmission;
-
-    if (existingIndex >= 0) {
-      updatedAdmission = normalizeAdmissionItem({
-        ...list[existingIndex],
-        fullName: payload.studentName || list[existingIndex].fullName || 'Student Applicant',
-        program: payload.program || list[existingIndex].program || 'Intermediate',
-        trxId,
-        paymentMethod: 'EasyPaisa',
-        feeAmount,
-        paymentAmount: feeAmount,
-        feeSlipUrl: fileData || list[existingIndex].feeSlipUrl || '',
-        feeSlipName: file?.name || list[existingIndex].feeSlipName || '',
-        isPaid: true,
-        feeVerified: false,
-        paymentStatus: `EasyPaisa (TRX: ${trxId}) · Pending Verification`,
-        notes: payload.notes || list[existingIndex].notes || '',
-        paymentSubmittedAt: new Date().toISOString()
-      });
-      list[existingIndex] = updatedAdmission;
-    } else {
-      updatedAdmission = normalizeAdmissionItem({
-        regId: studentId,
-        fullName: payload.studentName || payload.name || 'Student Applicant',
-        program: payload.program || 'Intermediate',
-        trxId,
-        paymentMethod: 'EasyPaisa',
-        feeAmount,
-        paymentAmount: feeAmount,
-        feeSlipUrl: fileData || '',
-        feeSlipName: file?.name || '',
-        isPaid: true,
-        feeVerified: false,
-        paymentStatus: `EasyPaisa (TRX: ${trxId}) · Pending Verification`,
-        notes: payload.notes || '',
-        status: 'pending',
-        submittedAt: new Date().toISOString().split('T')[0]
-      });
-      list.unshift(updatedAdmission);
-    }
-
-    setStoredData(STORAGE_KEYS.ADMISSIONS, list);
-    return { success: true, regId: studentId, admission: updatedAdmission };
   }
 
   return { success: true };
@@ -1001,32 +829,21 @@ export const subscribeFaculty = (callback) => {
 export const subscribeAdmissions = (callback) => {
   if (typeof callback !== 'function') return () => {};
   const notify = () => {
-    const data = getStoredData(STORAGE_KEYS.ADMISSIONS, DEFAULT_ADMISSIONS);
-    const list = (Array.isArray(data) && data.length > 0 ? data : DEFAULT_ADMISSIONS).map(normalizeAdmissionItem);
-    callback(list);
+    fetchAdminAdmissions()
+      .then(callback)
+      .catch((error) => console.error('Unable to load browser-stored admissions:', error));
   };
   notify();
-  window.addEventListener('casdct_local_storage_updated', notify);
-  return () => window.removeEventListener('casdct_local_storage_updated', notify);
+  return subscribeAdminAdmissions(notify);
 };
 
 export const subscribeMeritList = (callback) => {
   if (typeof callback !== 'function') return () => {};
-  const notify = () => {
-    const data = getStoredData(STORAGE_KEYS.ADMISSIONS, DEFAULT_ADMISSIONS);
-    const settings = getStoredData(STORAGE_KEYS.SETTINGS, DEFAULT_SETTINGS);
-    const isLive = settings.merit_list_live !== undefined ? Boolean(settings.merit_list_live) : true;
-    const list = (Array.isArray(data) && data.length > 0 ? data : DEFAULT_ADMISSIONS)
-      .map(normalizeAdmissionItem)
-      .sort((a, b) => Number(b.meritPct || 0) - Number(a.meritPct || 0));
-    callback({
-      published: isLive,
-      admissions: list
-    });
-  };
-  notify();
-  window.addEventListener('casdct_local_storage_updated', notify);
-  return () => window.removeEventListener('casdct_local_storage_updated', notify);
+  return subscribePublishedMeritLists((lists) => callback({
+    published: lists.length > 0,
+    admissions: [],
+    lists
+  }));
 };
 
 export const subscribeAnnouncements = (callback) => {
@@ -1177,11 +994,28 @@ export const subscribePaymentSettings = (callback) => {
 export const subscribeWaitList = subscribeLocalData;
 export const subscribeWaitlist = subscribeLocalData;
 export const subscribeLocalChanges = (keys, callback) => {
-  if (typeof callback === 'function') {
-    window.addEventListener('casdct_local_storage_updated', callback);
-    return () => window.removeEventListener('casdct_local_storage_updated', callback);
-  }
-  return () => {};
+  if (typeof callback !== 'function') return () => {};
+  const storageKeys = {
+    admissions: STORAGE_KEYS.ADMISSIONS,
+    gallery: STORAGE_KEYS.GALLERY,
+    faculty: STORAGE_KEYS.FACULTY,
+    settings: STORAGE_KEYS.SETTINGS,
+    circulars: STORAGE_KEYS.NOTICES
+  };
+  const watchedKeys = (keys || []).map((key) => storageKeys[key] || key);
+  const handleLocalUpdate = (event) => {
+    const changedKey = event.detail?.key;
+    if (!changedKey || watchedKeys.includes(changedKey)) callback();
+  };
+  const handleStorage = (event) => {
+    if (!event.key || watchedKeys.includes(event.key)) callback();
+  };
+  window.addEventListener('casdct_local_storage_updated', handleLocalUpdate);
+  window.addEventListener('storage', handleStorage);
+  return () => {
+    window.removeEventListener('casdct_local_storage_updated', handleLocalUpdate);
+    window.removeEventListener('storage', handleStorage);
+  };
 };
 export const subscribeSiteContent = subscribeHomeContent;
 export const subscribeAdminData = subscribeHomeContent;

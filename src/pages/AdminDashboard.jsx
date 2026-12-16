@@ -1,11 +1,11 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { 
-  Bell, Search, Users, Clock, Wallet, Check, X, Download, Play, Eye, EyeOff,
+  Bell, Search, Users, Clock, Wallet, Check, X, Download, Play, Eye,
   Menu, Settings, HelpCircle, LogOut, LayoutGrid, FileText, CreditCard, ImageIcon,
   GraduationCap, CheckCircle, XCircle, Plus, Trash2, AlertTriangle, ClipboardList, FileUp,
   Moon, Sun, UserCheck, RefreshCw, Edit3,
-  Upload, Trophy, Megaphone, ExternalLink
+  Upload, Megaphone, ExternalLink
 } from 'lucide-react';
 
 import principalImg from '../assets/principal.jpg';
@@ -16,11 +16,16 @@ import {
   adminRequest,
   getAdmissionFeeAmount,
   getLocalFileUrl,
-  getAdminSessionUsername,
   signOutAdmin,
   subscribeLocalChanges,
   subscribeHomeContent
 } from '../lib/adminApi';
+import {
+  deletePublishedMeritList,
+  savePublishedMeritList,
+  subscribeAdminAdmissions,
+  subscribePublishedMeritLists
+} from '../lib/meritLists';
 import { COLLEGE_ADDRESS, COLLEGE_PHONE } from '../lib/contactDetails';
 import { DEFAULT_HOME_CONTENT } from '../lib/siteContentDefaults';
 
@@ -59,14 +64,20 @@ const hasFeeRecord = (admission) => Boolean(
 const getSessionLabel = (admission) =>
   admission.session || admission.academicSession || admission.academic_session || 'Session not specified';
 
-const getSafeReceiptUrl = (value) => (
-  typeof value === 'string' &&
-  (/^https?:\/\//i.test(value) ||
+const getSafeReceiptUrl = (value) => {
+  if (typeof value !== 'string') return '';
+  if (
+    /^https?:\/\//i.test(value) ||
     /^\/(?!\/)/.test(value) ||
-    /^data:(?:application\/pdf|image\/(?:jpeg|png|gif|webp));base64,/i.test(value))
-    ? value
-    : ''
-);
+    /^data:(?:application\/pdf|image\/(?:jpeg|png|gif|webp));base64,/i.test(value)
+  ) return value;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'blob:' && url.origin === window.location.origin ? value : '';
+  } catch {
+    return '';
+  }
+};
 
 const ADMIN_PAGE_META = {
   dashboard: {
@@ -114,7 +125,7 @@ const ADMIN_PAGE_META = {
   settings: {
     eyebrow: 'Configuration',
     title: 'System & Portal Settings',
-    subtitle: 'Manage college contact details, account access, fees, and portal behavior.',
+    subtitle: 'Manage college contact details, fee settings, and portal behavior.',
     icon: Settings
   },
   help: {
@@ -222,6 +233,14 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
   };
 
   const [admissions, setAdmissions] = useState([]);
+  const [publishedMeritLists, setPublishedMeritLists] = useState([]);
+  const [meritStatusFilter, setMeritStatusFilter] = useState('All');
+  const [meritPublishProgram, setMeritPublishProgram] = useState('');
+  const [meritPublishQuota, setMeritPublishQuota] = useState('Open Merit');
+  const [meritPublishRound, setMeritPublishRound] = useState('1');
+  const [meritPublishDate, setMeritPublishDate] = useState(getTodayDateValue);
+  const [meritPublishStatus, setMeritPublishStatus] = useState('All');
+  const [isPublishingMerit, setIsPublishingMerit] = useState(false);
   const [facultyMembers, setFacultyMembers] = useState([]);
   const [isLoadingAdminData, setIsLoadingAdminData] = useState(true);
   const [adminDataError, setAdminDataError] = useState('');
@@ -254,10 +273,6 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
   const adminUploadCloseTimer = useRef(null);
 
   // Settings state
-  const [adminName, setAdminName] = useState(getAdminSessionUsername);
-  const [adminPassword, setAdminPassword] = useState('');
-  const [confirmAdminPassword, setConfirmAdminPassword] = useState('');
-  const [showAdminPassword, setShowAdminPassword] = useState(false);
   const [circulars, setCirculars] = useState([]);
   const [circularTitle, setCircularTitle] = useState('');
   const [circularPublishDate, setCircularPublishDate] = useState(getTodayDateValue);
@@ -275,7 +290,6 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
   const [collegePhone, setCollegePhone] = useState('');
   const [collegeAddress, setCollegeAddress] = useState('');
   const [settingsSaved, setSettingsSaved] = useState(false);
-  const [isMeritListLive, setIsMeritListLive] = useState(false);
   const [homeContentDraft, setHomeContentDraft] = useState(DEFAULT_HOME_CONTENT);
   const [homeContentError, setHomeContentError] = useState('');
   const [isSavingHomeContent, setIsSavingHomeContent] = useState(false);
@@ -330,16 +344,16 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
         const data = await adminRequest('admin.bootstrap');
         if (!isMounted) return;
         setAdmissions(sortMeritDescending(data.admissions || []));
+        setPublishedMeritLists(data.publishedMeritLists || []);
+        setMeritPublishProgram((current) => current || data.admissions?.[0]?.program || '');
         setMediaUploads(data.gallery || []);
         setFacultyMembers(data.faculty || []);
         setCirculars(data.circulars || []);
-        setAdminName(data.username || getAdminSessionUsername());
         setPrincipalName(data.settings.principal_name || '');
         setPrincipalMessage(data.settings.principal_message || '');
         setPrincipalImage(data.settings.principal_image_url || principalImg);
         setCollegePhone(data.settings.phone || COLLEGE_PHONE);
         setCollegeAddress(data.settings.address || COLLEGE_ADDRESS);
-        setIsMeritListLive(data.settings.merit_list_live === true);
         if (data.settings.easypaisa_title) setEasypaisaTitle(data.settings.easypaisa_title);
         if (data.settings.easypaisa_number) setEasypaisaNumber(data.settings.easypaisa_number);
         if (data.settings.fee_inter !== undefined) setInterFee(Number(data.settings.fee_inter));
@@ -356,13 +370,20 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
       }
     };
     loadSharedData(true);
-    const unsubscribe = subscribeLocalChanges(
-      ['admissions', 'gallery', 'faculty', 'settings', 'circulars'],
+    const unsubscribeLocal = subscribeLocalChanges(
+      ['gallery', 'faculty', 'settings', 'circulars'],
       () => loadSharedData(false)
     );
+    const unsubscribeAdmissions = subscribeAdminAdmissions(() => loadSharedData(false));
+    const unsubscribeMeritLists = subscribePublishedMeritLists(() => loadSharedData(false), (error) => {
+      console.error('Unable to receive local merit-list updates:', error);
+      setAdminDataError(error.message || 'Published merit lists could not be refreshed.');
+    });
     return () => {
       isMounted = false;
-      unsubscribe();
+      unsubscribeLocal();
+      unsubscribeAdmissions();
+      unsubscribeMeritLists();
     };
   }, []);
 
@@ -424,6 +445,59 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
       console.error('Unable to update shared admission record:', error);
       showToast(error.message || 'Unable to save admission changes.', 'error');
       return null;
+    }
+  };
+
+  const handleMeritStatusChange = async (admission, meritStatus) => {
+    const updated = await updateAdmission(admission.regId, { meritStatus });
+    if (updated) showToast(`Updated merit status for ${admission.fullName}.`, 'success');
+  };
+
+  const handlePublishMeritList = async (event) => {
+    event.preventDefault();
+    const selectedAdmissions = admissions.filter((admission) =>
+      admission.program === meritPublishProgram &&
+      (admission.quota || 'Open Merit') === meritPublishQuota &&
+      (meritPublishStatus === 'All' || admission.meritStatus === meritPublishStatus)
+    );
+    if (!selectedAdmissions.length) {
+      showToast('No applicants match this program, quota, and merit-status selection.', 'error');
+      return;
+    }
+
+    setIsPublishingMerit(true);
+    try {
+      const firstAdmission = selectedAdmissions[0];
+      const publishedList = await savePublishedMeritList({
+        program: meritPublishProgram,
+        programLevel: firstAdmission.programType || (meritPublishProgram.startsWith('BS') ? 'BS' : 'Intermediate'),
+        quota: meritPublishQuota,
+        round: Number(meritPublishRound),
+        publishedDate: meritPublishDate,
+        admissions: selectedAdmissions
+      });
+      setPublishedMeritLists((current) => [
+        publishedList,
+        ...current.filter((item) => item.id !== publishedList.id)
+      ].sort((a, b) => String(b.published_date).localeCompare(String(a.published_date))));
+      showToast(`${publishedList.title} generated and published successfully.`, 'success');
+    } catch (error) {
+      console.error('Unable to generate and publish merit list:', error);
+      showToast(error.message || 'Merit list could not be published.', 'error');
+    } finally {
+      setIsPublishingMerit(false);
+    }
+  };
+
+  const handleDeletePublishedMeritList = async (list) => {
+    if (!window.confirm(`Remove the published ${list.program} Round ${list.round_number} merit list?`)) return;
+    try {
+      await deletePublishedMeritList(list.id);
+      setPublishedMeritLists((current) => current.filter((item) => item.id !== list.id));
+      showToast(`${list.program} Round ${list.round_number} merit list removed.`, 'success');
+    } catch (error) {
+      console.error('Unable to remove the published merit list:', error);
+      showToast(error.message || 'Unable to remove the published merit list.', 'error');
     }
   };
 
@@ -718,7 +792,9 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
 
   // Counts for badges
   const pendingAdmissionsCount = useMemo(() => {
-    return admissions.filter(a => a.status === 'pending').length;
+    return admissions.filter((admission) =>
+      admission.meritStatus ? admission.meritStatus === 'Pending' : admission.status === 'pending'
+    ).length;
   }, [admissions]);
 
   const verifiedPaymentsCount = useMemo(() => {
@@ -758,26 +834,45 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
       .filter(st => {
         const query = searchQuery.toLowerCase().trim();
         const matchesQuery = 
-          st.fullName.toLowerCase().includes(query) ||
-          st.regId.toLowerCase().includes(query) ||
-          st.program.toLowerCase().includes(query);
+          String(st.fullName || '').toLowerCase().includes(query) ||
+          String(st.regId || '').toLowerCase().includes(query) ||
+          String(st.rollNumber || '').toLowerCase().includes(query) ||
+          String(st.program || '').toLowerCase().includes(query);
 
         if (!matchesQuery) return false;
 
-        if (selectedProgram === 'All') return true;
-        if (selectedProgram === 'BS') return st.program.startsWith('BS');
-        if (selectedProgram === 'FSc') return st.program.startsWith('FSC') || st.program.startsWith('F.Sc');
-        if (selectedProgram === 'Matric') return st.program.toLowerCase().includes('matric');
-        return st.program === selectedProgram;
+        const programMatches = selectedProgram === 'All' ||
+          (selectedProgram === 'BS' && st.program.startsWith('BS')) ||
+          (selectedProgram === 'FSc' && (st.program.startsWith('FSC') || st.program.startsWith('F.Sc'))) ||
+          (selectedProgram === 'Matric' && st.program.toLowerCase().includes('matric')) ||
+          st.program === selectedProgram;
+        return programMatches && (meritStatusFilter === 'All' || st.meritStatus === meritStatusFilter);
       })
       .sort((a, b) => {
         if (sortBy === 'merit') return b.meritPct - a.meritPct;
         if (sortBy === 'name') return a.fullName.localeCompare(b.fullName);
         if (sortBy === 'id') return a.regId.localeCompare(b.regId);
-        if (sortBy === 'marks') return b.matricMarks - a.matricMarks;
+        if (sortBy === 'marks') return Number(b.marksObtained) - Number(a.marksObtained);
         return 0;
       });
-  }, [admissions, searchQuery, selectedProgram, sortBy]);
+  }, [admissions, searchQuery, selectedProgram, meritStatusFilter, sortBy]);
+
+  const meritProgramOptions = useMemo(
+    () => [...new Set(admissions.map((admission) => admission.program).filter(Boolean))].sort(),
+    [admissions]
+  );
+  const meritQuotaOptions = useMemo(
+    () => [...new Set(['Open Merit', 'Reserved Quota', ...admissions.map((admission) => admission.quota).filter(Boolean)])].sort(),
+    [admissions]
+  );
+  const meritPublishCandidates = useMemo(
+    () => admissions.filter((admission) =>
+      admission.program === meritPublishProgram &&
+      (admission.quota || 'Open Merit') === meritPublishQuota &&
+      (meritPublishStatus === 'All' || admission.meritStatus === meritPublishStatus)
+    ),
+    [admissions, meritPublishProgram, meritPublishQuota, meritPublishStatus]
+  );
 
   // Export to CSV
   const handleExportCSV = () => {
@@ -840,47 +935,11 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
     }
   };
 
-  // Handle Toggle Live Merit List Publishing Status
-  const handleToggleMeritListLive = async (newStatus) => {
-    try {
-      await adminRequest('admin.merit.set', { published: newStatus });
-      setIsMeritListLive(newStatus);
-      window.dispatchEvent(new Event('casdct_merit_status_changed'));
-      showToast(
-        newStatus ? 'Merit List is now LIVE and published for the public!' : 'Merit List is now UNPUBLISHED and hidden from the public.',
-        newStatus ? 'success' : 'error'
-      );
-    } catch (error) {
-      console.error('Unable to update merit-list visibility:', error);
-      showToast(error.message || 'Unable to update merit-list visibility.', 'error');
-    }
-  };
-
   // Handle Save Settings
   const handleSaveSettings = async (e) => {
     e.preventDefault();
     setSettingsSaved(false);
     try {
-      const savedAdminName = adminName.trim();
-      if (savedAdminName.length < 3 || savedAdminName.length > 80) {
-        throw new Error('Admin username must be between 3 and 80 characters.');
-      }
-      if (adminPassword && adminPassword !== confirmAdminPassword) {
-        throw new Error('The new admin password confirmation does not match.');
-      }
-      if (adminPassword && (adminPassword.length < 16 || adminPassword.length > 256)) {
-        throw new Error('New admin passwords must be between 16 and 256 characters.');
-      }
-
-      if (savedAdminName !== getAdminSessionUsername() || adminPassword) {
-        await adminRequest('auth.credentials.update', {
-          username: savedAdminName,
-          password: adminPassword
-        });
-        setAdminName(savedAdminName);
-        setAdminPassword('');
-        setConfirmAdminPassword('');
-      }
       await adminRequest('admin.settings.save', {
         settings: {
           principal_name: principalName,
@@ -888,7 +947,6 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
           principal_image_url: principalImage === principalImg ? '' : principalImage,
           phone: collegePhone,
           address: collegeAddress,
-          merit_list_live: isMeritListLive,
           easypaisa_title: easypaisaTitle.trim(),
           easypaisa_number: easypaisaNumber.trim(),
           fee_inter: Number(interFee) || 300,
@@ -899,7 +957,6 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
 
       setSettingsSaved(true);
       window.dispatchEvent(new Event('casdct_public_settings_updated'));
-      window.dispatchEvent(new Event('casdct_merit_status_changed'));
       showToast('Admin and institutional settings saved successfully!', 'success');
       setTimeout(() => setSettingsSaved(false), 3000);
     } catch (error) {
@@ -1334,7 +1391,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                 <div className="flex items-center gap-2 border-l border-slate-200 pl-2 dark:border-slate-800">
                   <div className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-900 text-sm font-bold text-white shadow-sm">A</div>
                   <div className="hidden min-w-0 flex-col text-left lg:flex">
-                    <span className="max-w-32 truncate text-xs font-bold leading-tight text-slate-900 dark:text-white">{adminName || 'Admin'}</span>
+                    <span className="max-w-32 truncate text-xs font-bold leading-tight text-slate-900 dark:text-white">College Admin</span>
                     <span className="text-[10px] font-medium text-slate-400">Administrator</span>
                   </div>
                 </div>
@@ -1424,6 +1481,94 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
               </div>
               {activeTab === 'admissions' && (
               <>
+              <section className="mb-5 rounded-2xl border border-teal-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+                <div className="mb-5 flex items-start gap-3">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
+                    <FileUp className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h2 className="font-bold text-slate-900 dark:text-white">Generate &amp; Publish Merit List PDF</h2>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                      Build the official Session 2026-27 PDF from captured applications and publish it to the public Merit List page.
+                    </p>
+                  </div>
+                </div>
+                <form onSubmit={handlePublishMeritList} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+                  <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 xl:col-span-2">
+                    Program
+                    <select required value={meritPublishProgram} onChange={(event) => setMeritPublishProgram(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800" disabled={!meritProgramOptions.length}>
+                      {meritProgramOptions.length
+                        ? meritProgramOptions.map((program) => <option key={program}>{program}</option>)
+                        : <option value="">No applications submitted</option>}
+                    </select>
+                  </label>
+                  <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    Quota
+                    <select value={meritPublishQuota} onChange={(event) => setMeritPublishQuota(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800">
+                      {meritQuotaOptions.map((quota) => <option key={quota}>{quota}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    Merit List Round
+                    <select value={meritPublishRound} onChange={(event) => setMeritPublishRound(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800">
+                      <option value="1">1st Merit List</option>
+                      <option value="2">2nd Merit List</option>
+                      <option value="3">3rd Merit List</option>
+                    </select>
+                  </label>
+                  <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    Merit Status
+                    <select value={meritPublishStatus} onChange={(event) => setMeritPublishStatus(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800">
+                      <option value="All">All statuses</option>
+                      <option>Pending</option>
+                      <option>Eligible</option>
+                      <option>Selected</option>
+                      <option>Not Selected</option>
+                    </select>
+                  </label>
+                  <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    Published Date
+                    <input type="date" required value={meritPublishDate} onChange={(event) => setMeritPublishDate(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800" />
+                  </label>
+                  <div className="flex flex-wrap items-end justify-between gap-3 sm:col-span-2 xl:col-span-6">
+                    <p className="text-xs text-slate-500" aria-live="polite">
+                      {meritPublishCandidates.length} applicant{meritPublishCandidates.length === 1 ? '' : 's'} will be ranked by merit.
+                    </p>
+                    <button type="submit" disabled={isPublishingMerit || !meritPublishProgram || !meritPublishCandidates.length} className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-5 py-3 text-xs font-bold text-white shadow-sm hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50">
+                      <FileUp className="h-4 w-4" />
+                      {isPublishingMerit ? 'Generating PDF & publishing…' : 'Generate & Publish PDF'}
+                    </button>
+                  </div>
+                </form>
+                <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
+                  <div className="mb-3 flex items-center justify-between gap-3">
+                    <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200">Published lists</h3>
+                    <Link to="/merit-list" target="_blank" className="text-xs font-semibold text-teal-700 hover:underline dark:text-teal-300">Open public Merit List page</Link>
+                  </div>
+                  {publishedMeritLists.length === 0 ? (
+                    <p className="text-xs text-slate-500">No merit lists have been published yet.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {publishedMeritLists.slice(0, 6).map((list) => (
+                        <div key={list.id} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700">
+                          <a href={list.pdf_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 px-3 py-2 text-[11px] font-semibold text-slate-700 hover:text-teal-800 dark:text-slate-300 dark:hover:text-teal-300">
+                            <FileText className="h-3.5 w-3.5" />
+                            {list.program} · Round {list.round_number}
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePublishedMeritList(list)}
+                            aria-label={`Remove ${list.program} Round ${list.round_number} merit list`}
+                            className="mr-1 rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/40"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </section>
               {/* ---------------- FILTER & CONTROLS BAR ---------------- */}
               <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4">
                 
@@ -1436,7 +1581,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                       type="text" 
                       value={searchQuery}
                       onChange={(e) => handleSearchChange(e.target.value)}
-                      placeholder="Search Student by Name or ID..."
+                      placeholder="Search name, application ID, or roll number..."
                       className="w-full bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm pl-9 pr-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500"
                     />
                   </div>
@@ -1447,10 +1592,23 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                     onChange={(e) => setSelectedProgram(e.target.value)}
                     className="bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500 font-medium cursor-pointer"
                   >
-                    <option value="All">Program: BS / FSc / Matric</option>
+                    <option value="All">All programs</option>
                     <option value="BS">BS Programs</option>
                     <option value="FSc">FSc / Intermediate</option>
                     <option value="Matric">Matric / SSC</option>
+                    {meritProgramOptions.map((program) => <option key={program} value={program}>{program}</option>)}
+                  </select>
+                  <select
+                    aria-label="Filter admissions by merit status"
+                    value={meritStatusFilter}
+                    onChange={(e) => setMeritStatusFilter(e.target.value)}
+                    className="bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500 font-medium cursor-pointer"
+                  >
+                    <option value="All">All merit statuses</option>
+                    <option>Pending</option>
+                    <option>Eligible</option>
+                    <option>Selected</option>
+                    <option>Not Selected</option>
                   </select>
 
                   {/* Sort Selector */}
@@ -1466,22 +1624,6 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                   </select>
                 </div>
 
-                {/* Right Side Actions: Publish Toggle & Export CSV */}
-                <div className="flex items-center gap-3 w-full sm:w-auto">
-                  <button
-                    type="button"
-                    onClick={() => handleToggleMeritListLive(!isMeritListLive)}
-                    className={`w-full sm:w-auto px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-sm border ${
-                      isMeritListLive 
-                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-500' 
-                        : 'bg-amber-500 hover:bg-amber-600 text-white border-amber-400'
-                    }`}
-                  >
-                    <span className={`w-2.5 h-2.5 rounded-full ${isMeritListLive ? 'bg-emerald-200 animate-pulse' : 'bg-white'}`} />
-                    <span>{isMeritListLive ? 'Merit List: LIVE (Published)' : 'Merit List: UNPUBLISHED'}</span>
-                  </button>
-
-                </div>
               </div>
 
               {/* ---------------- ADMISSIONS & MERIT LIST TABLE ---------------- */}
@@ -1493,9 +1635,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                     <h2 className="text-lg font-bold text-slate-900 dark:text-white font-sans">
                       Recent Admissions &amp; Merit List
                     </h2>
-                    <p className="text-xs text-slate-500">
-                      Public Visibility Status: <span className={isMeritListLive ? 'text-emerald-600 font-bold' : 'text-amber-600 font-bold'}>{isMeritListLive ? 'Published to Admission Page' : 'Hidden from Public'}</span>
-                    </p>
+                    <p className="text-xs text-slate-500">Applications are private until an admin publishes a merit-list snapshot.</p>
                   </div>
                   <div className="flex items-center gap-3 flex-wrap">
                     <div className="flex items-center gap-2 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800 text-xs font-bold px-3 py-1 rounded-full">
@@ -1522,9 +1662,12 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                       <tr className="bg-slate-50/80 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 uppercase font-bold text-[11px] tracking-wider border-b border-slate-100 dark:border-slate-800">
                         <th className="py-3.5 px-6">Student ID</th>
                         <th className="py-3.5 px-6">Student Name</th>
+                        <th className="py-3.5 px-6">Roll Number</th>
                         <th className="py-3.5 px-6">Program</th>
+                        <th className="py-3.5 px-6">Quota</th>
                         <th className="py-3.5 px-6">Marks</th>
                         <th className="py-3.5 px-6">Merit %</th>
+                        <th className="py-3.5 px-6">Merit Status</th>
                         <th className="py-3.5 px-6">Payment Status</th>
                         <th className="py-3.5 px-6 text-center">Admin Action</th>
                         <th className="py-3.5 px-4 text-center">Delete</th>
@@ -1534,7 +1677,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-medium text-slate-700 dark:text-slate-200">
                       {filteredAdmissions.length === 0 ? (
                         <tr>
-                          <td colSpan={8} className="py-8 text-center text-slate-400 font-semibold">
+                          <td colSpan={11} className="py-8 text-center text-slate-400 font-semibold">
                             No student admission records found matching "{searchQuery}".
                           </td>
                         </tr>
@@ -1552,9 +1695,36 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                               {st.fullName}
                             </td>
 
+                            <td className="py-4 px-6 whitespace-nowrap">
+                              <input
+                                aria-label={`Roll number for ${st.fullName}`}
+                                value={st.rollNumber || ''}
+                                onChange={(event) => {
+                                  const rollNumber = event.target.value;
+                                  setAdmissions((current) => current.map((item) =>
+                                    item.regId === st.regId ? { ...item, rollNumber } : item
+                                  ));
+                                }}
+                                onBlur={(event) => updateAdmission(st.regId, { rollNumber: event.target.value.trim() })}
+                                className="w-28 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                                placeholder="Optional"
+                              />
+                            </td>
+
                             {/* Program */}
                             <td className="py-4 px-6 whitespace-nowrap text-slate-600 dark:text-slate-300">
                               {st.program}
+                            </td>
+
+                            <td className="py-4 px-6 whitespace-nowrap">
+                              <select
+                                aria-label={`Quota for ${st.fullName}`}
+                                value={st.quota || 'Open Merit'}
+                                onChange={(event) => updateAdmission(st.regId, { quota: event.target.value })}
+                                className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              >
+                                {meritQuotaOptions.map((quota) => <option key={quota}>{quota}</option>)}
+                              </select>
                             </td>
 
                             {/* Marks */}
@@ -1567,6 +1737,20 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                               <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${st.meritPct >= 70 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'}`}>
                                 {st.meritPct}%
                               </span>
+                            </td>
+
+                            <td className="py-4 px-6 whitespace-nowrap">
+                              <select
+                                aria-label={`Merit status for ${st.fullName}`}
+                                value={st.meritStatus || 'Pending'}
+                                onChange={(event) => handleMeritStatusChange(st, event.target.value)}
+                                className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              >
+                                <option>Pending</option>
+                                <option>Eligible</option>
+                                <option>Selected</option>
+                                <option>Not Selected</option>
+                              </select>
                             </td>
 
                             {/* Payment Status */}
@@ -2318,7 +2502,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                       Institutional & Account Details
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                      Manage administrative security credentials, principal message, and official campus contact information.
+                      Manage the principal message and official campus contact information.
                     </p>
                   </div>
                 </div>
@@ -2331,95 +2515,6 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                 )}
 
                 <form ref={settingsFormRef} onSubmit={handleSaveSettings} className="space-y-6">
-                  {/* Merit List Publishing Control Card */}
-                  <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                        <Trophy className="w-4 h-4 text-amber-500" />
-                        Public Live Merit Ranking List Control
-                      </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                        Control whether student merit rankings are publicly visible on the Admissions page.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleMeritListLive(!isMeritListLive)}
-                      className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
-                        isMeritListLive 
-                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-md' 
-                          : 'bg-slate-300 dark:bg-slate-700 text-slate-800 dark:text-slate-200'
-                      }`}
-                    >
-                      <span className={`w-2.5 h-2.5 rounded-full ${isMeritListLive ? 'bg-emerald-200 animate-pulse' : 'bg-slate-500'}`} />
-                      <span>{isMeritListLive ? 'Merit List: Published (Live)' : 'Merit List: Unpublished (Hidden)'}</span>
-                    </button>
-                  </div>
-
-                  {/* 🔐 Admin Login Credentials Card */}
-                  <div className="rounded-2xl border border-teal-200 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/30 p-5 sm:p-6 space-y-4">
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className="text-sm font-bold text-teal-900 dark:text-teal-200">🔐 Admin Login Credentials</span>
-                    </div>
-                    <p className="text-xs text-teal-800 dark:text-teal-300 leading-relaxed">
-                      Credential changes are saved to the secure database. Passwords must be at least 16 characters and are never exposed.
-                    </p>
-                    <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">Admin Username</label>
-                        <input
-                          type="text"
-                          required
-                          minLength={3}
-                          maxLength={80}
-                          autoComplete="username"
-                          value={adminName}
-                          onChange={(event) => setAdminName(event.target.value)}
-                          className="w-full rounded-xl border border-teal-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-teal-500/20"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">New Admin Password</label>
-                        <div className="relative">
-                          <input
-                            type={showAdminPassword ? 'text' : 'password'}
-                            minLength={16}
-                            maxLength={256}
-                            autoComplete="new-password"
-                            value={adminPassword}
-                            onChange={(event) => setAdminPassword(event.target.value)}
-                            placeholder="Leave blank to keep current password"
-                            className="w-full rounded-xl border border-teal-200 bg-white px-4 py-2.5 pr-12 text-sm font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-teal-500/20"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowAdminPassword((visible) => !visible)}
-                            className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-500 hover:text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500 dark:text-slate-400 dark:hover:text-white cursor-pointer"
-                            aria-label={showAdminPassword ? 'Hide new admin password' : 'Show new admin password'}
-                            aria-pressed={showAdminPassword}
-                          >
-                            {showAdminPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                    {adminPassword && (
-                      <div className="mt-4">
-                        <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">Confirm New Admin Password</label>
-                        <input
-                          type={showAdminPassword ? 'text' : 'password'}
-                          required
-                          minLength={16}
-                          maxLength={256}
-                          autoComplete="new-password"
-                          value={confirmAdminPassword}
-                          onChange={(event) => setConfirmAdminPassword(event.target.value)}
-                          className="w-full rounded-xl border border-teal-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-teal-500/20"
-                        />
-                      </div>
-                    )}
-                  </div>
-
                   {/* 🏫 Principal & Campus Contact Settings Card */}
                   <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 p-5 sm:p-6 space-y-5">
                     <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">

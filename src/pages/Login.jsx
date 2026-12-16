@@ -1,28 +1,29 @@
 import React, { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { Lock, User, ArrowLeft, Eye, EyeOff } from 'lucide-react';
+import { signInAdmin } from '../lib/adminAuth';
 
 export default function Login() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
 
-  const handleLogin = (e) => {
+  const handleLogin = async (e) => {
     e.preventDefault();
-    
-    // LocalStorage se updated admin credentials check honge, 
-    // warna aap ka default username aur password use hoga.
-    const savedAdminUser = localStorage.getItem('admin_username') || 'Shabir Ahmad';
-    const savedAdminPass = localStorage.getItem('admin_password') || '122011577';
-
-    if (username.trim() === savedAdminUser && password === savedAdminPass) {
-      localStorage.setItem('isLoggedIn', 'true');
-      localStorage.setItem('userRole', 'admin');
-      navigate('/admin');
-    } else {
-      setError('غلط یوزر نام یا پاسورڈ! براہ کرم دوبارہ کوشش کریں۔');
+    setError('');
+    setIsSubmitting(true);
+    try {
+      await signInAdmin(username.trim(), password);
+      navigate(location.state?.from?.pathname || '/admin', { replace: true });
+    } catch (loginError) {
+      console.error('Admin sign-in failed:', loginError);
+      setError(loginError.message || 'Unable to sign in. Check your username and password.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -53,18 +54,18 @@ export default function Login() {
 
         <form onSubmit={handleLogin} className="space-y-5" autoComplete="off">
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1">Username</label>
+            <label className="block text-xs font-semibold text-slate-300 mb-1">Admin Username</label>
             <div className="relative">
               <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-500">
                 <User className="w-4 h-4" />
               </span>
               <input 
-                type="text" 
-                name="admin_username_field"
-                placeholder="Enter admin username" 
+                type="text"
+                name="admin_username"
+                placeholder="Enter admin username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                autoComplete="off"
+                autoComplete="username"
                 className="w-full pl-10 pr-4 py-3 bg-slate-900 border border-slate-800 rounded-xl text-sm text-white focus:outline-none focus:border-teal-500"
                 required 
               />
@@ -83,7 +84,7 @@ export default function Login() {
                 placeholder="Enter password" 
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                autoComplete="new-password"
+                autoComplete="current-password"
                 className="w-full pl-10 pr-12 py-3 bg-slate-900 border border-slate-800 rounded-xl text-sm text-white focus:outline-none focus:border-teal-500"
                 required 
               />
@@ -99,14 +100,15 @@ export default function Login() {
 
           <button 
             type="submit" 
-            className="w-full bg-teal-600 hover:bg-teal-700 text-white font-bold py-3.5 rounded-xl shadow-lg transition duration-200 text-sm tracking-wide uppercase"
+            disabled={isSubmitting}
+            className="w-full bg-teal-600 hover:bg-teal-700 text-white font-bold py-3.5 rounded-xl shadow-lg transition duration-200 text-sm tracking-wide uppercase disabled:cursor-not-allowed disabled:opacity-60"
           >
-            Login to Dashboard
+            {isSubmitting ? 'Signing in…' : 'Login to Dashboard'}
           </button>
         </form>
 
         <div className="mt-6 text-center text-[11px] text-slate-500">
-          Authorized personnel only. All access attempts are monitored.
+          Browser-local demo login only. This does not secure applicant data on a public website.
         </div>
 
       </div>

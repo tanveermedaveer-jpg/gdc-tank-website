@@ -1,49 +1,11 @@
-import { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { ClipboardList, ShieldCheck, CheckCircle2, DollarSign, FileText, Search, Trophy } from 'lucide-react';
+import { ClipboardList, ShieldCheck, CheckCircle2, DollarSign, FileText, Trophy } from 'lucide-react';
 import campusImg from '../assets/campus.png';
 import { useLanguage } from '../context/LanguageContext';
-import { subscribeMeritList } from '../lib/adminApi';
 
 export default function Admission() {
   const { t } = useLanguage();
   const isUrdu = t('home') === 'ہوم';
-
-  const [admissions, setAdmissions] = useState([]);
-  const [selectedProgram, setSelectedProgram] = useState('All');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [isMeritListLive, setIsMeritListLive] = useState(false);
-  const [isLoadingMerit, setIsLoadingMerit] = useState(true);
-  const [meritError, setMeritError] = useState('');
-
-  // Public merit data excludes applicant contact, identity, and receipt details.
-  useEffect(() => {
-    return subscribeMeritList((result) => {
-      setIsMeritListLive(result.published);
-      setAdmissions(result.admissions.sort((a, b) => Number(b.meritPct || 0) - Number(a.meritPct || 0)));
-      setMeritError('');
-      setIsLoadingMerit(false);
-    }, (error) => {
-      console.error('Unable to load local public merit list:', error);
-      setAdmissions([]);
-      setIsMeritListLive(false);
-      setMeritError('The merit list could not be loaded. Please try again later.');
-      setIsLoadingMerit(false);
-    });
-  }, []);
-
-  // Filtered public merit list sorted descending by merit percentage
-  const publicMeritList = useMemo(() => {
-    return admissions.filter(st => {
-      const query = searchQuery.toLowerCase().trim();
-      const matchesQuery = String(st.fullName || '').toLowerCase().includes(query) ||
-                           String(st.regId || '').toLowerCase().includes(query) ||
-                           String(st.program || '').toLowerCase().includes(query);
-      if (!matchesQuery) return false;
-      if (selectedProgram === 'All') return true;
-      return st.program.toLowerCase().includes(selectedProgram.toLowerCase());
-    }).sort((a, b) => Number(b.meritPct || 0) - Number(a.meritPct || 0));
-  }, [admissions, searchQuery, selectedProgram]);
 
   const steps = [
     { 
@@ -229,118 +191,27 @@ export default function Admission() {
 
             </div>
 
-            {/* PUBLIC LIVE MERIT RANKING LIST (Strictly Controlled by Admin Publish Status) */}
-            {meritError ? (
-              <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-center text-sm font-semibold text-rose-700">{meritError}</p>
-            ) : isLoadingMerit ? (
-              <p role="status" className="p-4 text-center text-sm text-slate-500">Loading current merit-list status…</p>
-            ) : isMeritListLive ? (
-              <div className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-sm space-y-6">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center font-bold">
-                      <Trophy className="w-6 h-6" />
-                    </div>
-                    <div>
-                      <h3 className="text-xl font-bold text-slate-900 dark:text-white font-serif">
-                        {isUrdu ? 'لائیو میرٹ پاکستان رینکنگ لسٹ 2026' : 'Live Merit Ranking List (Fall 2026)'}
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        {isUrdu ? 'خالصتاً میرٹ نمبرات کی ترجیحی ترتیب میں لائیو درجہ بندی' : 'Candidates ranked in automatic descending order based on Merit Score'}
-                      </p>
-                    </div>
+            <section className="rounded-3xl border border-teal-100 bg-gradient-to-br from-teal-50 to-white p-6 shadow-sm dark:border-slate-800 dark:from-slate-900 dark:to-slate-950 sm:p-8">
+              <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-4">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                    <Trophy className="h-6 w-6" />
                   </div>
-
-                  {/* Filters */}
-                  <div className="flex items-center gap-3 flex-wrap">
-                    <div className="relative">
-                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input 
-                        type="text"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Search candidate name or ID..."
-                        className="bg-white dark:bg-slate-800 text-xs sm:text-sm pl-9 pr-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700"
-                      />
-                    </div>
-                    <select
-                      value={selectedProgram}
-                      onChange={(e) => setSelectedProgram(e.target.value)}
-                      className="bg-white dark:bg-slate-800 text-xs sm:text-sm px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-semibold"
-                    >
-                      <option value="All">All Programs</option>
-                      <option value="BS">BS Programs</option>
-                      <option value="FSc">FSc / Intermediate</option>
-                      <option value="Matric">Matric / SSC</option>
-                    </select>
+                  <div>
+                    <h2 className="font-serif text-xl font-extrabold text-slate-900 dark:text-white">
+                      {isUrdu ? '2026-27 کی شائع شدہ میرٹ لسٹیں' : 'Session 2026-27 Merit Lists'}
+                    </h2>
+                    <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-600 dark:text-slate-400">
+                      {isUrdu ? 'پروگرام اور میرٹ راؤنڈ کے لحاظ سے سرکاری لسٹیں تلاش کریں۔' : 'Browse official program, quota, and round-wise lists, or search for a student by name, application ID, or roll number.'}
+                    </p>
                   </div>
                 </div>
-
-                {/* Merit List Table */}
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs sm:text-sm">
-                    <thead>
-                      <tr className="bg-slate-200/60 dark:bg-slate-800 text-slate-600 dark:text-slate-400 uppercase font-bold text-[11px] tracking-wider">
-                        <th className="py-3 px-4">Merit Rank</th>
-                        <th className="py-3 px-4">Student ID</th>
-                        <th className="py-3 px-4">Applicant Name</th>
-                        <th className="py-3 px-4">Program</th>
-                        <th className="py-3 px-4">Marks Obtained</th>
-                        <th className="py-3 px-4">Merit Score %</th>
-                        <th className="py-3 px-4">Verification Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-medium">
-                      {publicMeritList.length === 0 ? (
-                        <tr>
-                          <td colSpan={7} className="py-6 text-center text-slate-400">
-                            No registered candidates found matching your criteria.
-                          </td>
-                        </tr>
-                      ) : (
-                        publicMeritList.map((st, index) => (
-                          <tr key={st.regId} className="hover:bg-slate-100/60 dark:hover:bg-slate-800/40">
-                            <td className="py-3.5 px-4 font-extrabold text-slate-900 dark:text-white">
-                              <span className={`inline-flex items-center justify-center w-7 h-7 rounded-full text-xs ${index === 0 ? 'bg-amber-400 text-slate-950 font-bold shadow' : index === 1 ? 'bg-slate-300 text-slate-900 font-bold' : index === 2 ? 'bg-amber-700 text-white font-bold' : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}`}>
-                                #{index + 1}
-                              </span>
-                            </td>
-                            <td className="py-3.5 px-4 font-bold text-teal-700 dark:text-teal-400">{st.regId}</td>
-                            <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">{st.fullName}</td>
-                            <td className="py-3.5 px-4">{st.program}</td>
-                            <td className="py-3.5 px-4">{st.marksText || `${st.matricMarks}/${st.matricTotal}`}</td>
-                            <td className="py-3.5 px-4">
-                              <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                                {st.meritPct}%
-                              </span>
-                            </td>
-                            <td className="py-3.5 px-4">
-                              <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${st.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                                {st.status === 'approved' ? 'Approved' : 'Pending Verification'}
-                              </span>
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                <Link to="/merit-list" className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-3 text-sm font-bold text-white hover:bg-teal-800">
+                  {isUrdu ? 'میرٹ لسٹ دیکھیں' : 'View Merit Lists'}
+                  <FileText className="h-4 w-4" />
+                </Link>
               </div>
-            ) : (
-              <div className="bg-amber-50/60 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 rounded-3xl p-8 text-center space-y-3 shadow-sm">
-                <div className="w-12 h-12 rounded-2xl bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-400 flex items-center justify-center mx-auto font-bold">
-                  <Trophy className="w-6 h-6" />
-                </div>
-                <h3 className="text-xl font-bold text-slate-900 dark:text-white font-serif">
-                  {isUrdu ? 'میرٹ لسٹ جلد شائع کی جائے گی' : 'Merit List Will Be Announced Soon'}
-                </h3>
-                <p className="text-sm text-slate-600 dark:text-slate-400 max-w-xl mx-auto">
-                  {isUrdu 
-                    ? 'آن لائن داخلہ درخواستوں کی جانچ پڑتال جاری ہے۔ حتمی میرٹ لسٹ جلد یہاں آن لائن اور کالج نوٹس بورڈ پر شائع کی جائے گی۔' 
-                    : 'Admission applications are currently undergoing official document verification. The official merit list will be published here upon admin approval.'}
-                </p>
-              </div>
-            )}
+            </section>
 
           </div>
         </section>

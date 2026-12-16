@@ -16,6 +16,7 @@ import Vision from './pages/About/Vision';
 import ProgramDetail from './pages/Academics/ProgramDetail';
 import BSPrograms from './pages/BSPrograms';
 import Admission from './pages/Admission';
+import MeritList from './pages/MeritList';
 import Departments from './pages/Departments';
 import Examination from './pages/Examination';
 import Faculty from './pages/Faculty';
@@ -71,6 +72,7 @@ function AppContent() {
           <Route path="/academics/bs-programs" element={<BSPrograms />} />
           <Route path="/academics/:programId" element={<ProgramDetail />} />
           <Route path="/admission" element={<Admission />} />
+          <Route path="/merit-list" element={<MeritList />} />
           <Route path="/departments" element={<Departments />} />
           <Route path="/examination" element={<Examination />} />
           <Route path="/faculty" element={<Faculty />} />

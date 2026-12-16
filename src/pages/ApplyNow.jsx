@@ -5,9 +5,11 @@ import { publicFileRequest } from '../lib/adminApi.js';
 const ApplyPage = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
+  const [submitError, setSubmitError] = useState('');
   const [formData, setFormData] = useState({
     programType: 'BS Program (4-Year)',
     program: 'BS Computer Science',
+    quota: 'Open Merit',
     studyGroup: 'Pre-Medical',
     shift: 'Morning',
     studentName: '',
@@ -33,36 +35,36 @@ const ApplyPage = () => {
   const [language, setLanguage] = useState('en');
 
   const handleChange = (e) => {
-    setFormData({...formData, [e.target.name]: e.target.value });
+    const { name, value } = e.target;
+    setFormData((current) => ({
+      ...current,
+      [name]: value,
+      ...(name === 'programType' ? {
+        program: value.includes('Intermediate') ? 'F.Sc Pre-Medical' : 'BS Computer Science'
+      } : {})
+    }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
+    setSubmitError('');
 
-    const studentId = 'CASDCT-' + Math.floor(100000 + Math.random() * 900000);
+    const studentId = `CASDCT-${new Date().getFullYear()}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+    const isIntermediateProgram = formData.programType.includes('Intermediate');
+    const marksObtained = Number(isIntermediateProgram ? formData.matricMarks : formData.intermediateMarks);
+    const marksTotal = Number(isIntermediateProgram ? formData.matricTotal : formData.intermediateTotal);
 
     try {
-      // Google Sheets backend ko data bhejna
       await publicFileRequest('public.admission.submit', {
-        table: 'admissions',
-        student_id: studentId,
-        name: formData.studentName,
-        father_name: formData.fatherName,
-        phone: formData.mobile,
-        program: formData.programType,
-        discipline: formData.program,
-        obtained_marks: formData.intermediateMarks || formData.matricMarks,
-        total_marks: formData.intermediateTotal || formData.matricTotal
+        applicationId: studentId,
+        ...formData,
+        programLevel: isIntermediateProgram ? 'Intermediate' : 'BS',
+        marksObtained,
+        marksTotal,
+        quota: formData.quota
       });
 
-      setLoading(false);
-
-      // Local backup
-      const existing = JSON.parse(localStorage.getItem('admissions_list') || '[]');
-      localStorage.setItem('admissions_list', JSON.stringify([{ id: studentId, ...formData, appliedAt: new Date().toISOString() }, ...existing]));
-
-      // Save to session for Payment Gateway
       sessionStorage.setItem('casdct_current_applicant', JSON.stringify({
         studentId,
         studentName: formData.studentName,
@@ -79,9 +81,10 @@ const ApplyPage = () => {
         }
       });
     } catch (err) {
+      console.error('Unable to submit online admission application:', err);
+      setSubmitError(err.message || 'Unable to submit your application. Please try again.');
+    } finally {
       setLoading(false);
-      console.error(err);
-      alert('Error submitting application. Please try again.');
     }
   };
 
@@ -99,6 +102,9 @@ const ApplyPage = () => {
       discipline: "DESIRED DISCIPLINE / MAJOR *",
       studyGroup: "STUDY GROUP *",
       shift: "SHIFT *",
+      quota: "ADMISSION QUOTA *",
+      quotaOpenMerit: "Open Merit",
+      quotaReserved: "Reserved Quota (subject to policy)",
       shiftMorning: "Morning",
       shiftEvening: "Evening",
       step2: "STEP 2: APPLICANT PERSONAL INFORMATION",
@@ -144,6 +150,9 @@ const ApplyPage = () => {
       discipline: "مطلوبہ ڈسپلن / میجر *",
       studyGroup: "مطالعہ گروپ *",
       shift: "شفٹ *",
+      quota: "داخلہ کوٹہ *",
+      quotaOpenMerit: "اوپن میرٹ",
+      quotaReserved: "مختص کوٹہ (پالیسی کے مطابق)",
       shiftMorning: "صبح",
       shiftEvening: "شام",
       step2: "مرحلہ 2: درخواست دہندہ کی ذاتی معلومات",
@@ -211,7 +220,24 @@ const ApplyPage = () => {
                   <div>
                     <label className="block text-xs font-bold text-gray-700 mb-1">{x.discipline}</label>
                     <select name="program" value={formData.program} onChange={handleChange} className="w-full bg-white border border-gray-300 rounded-xl p-3 text-sm focus:ring-2 focus:ring-teal-500 outline-none">
-                      {isIntermediate? (<><option>F.Sc Pre-Medical</option><option>F.Sc Pre-Engineering</option><option>ICS (Computer Science)</option><option>F.A (Arts & Humanities)</option></>) : (<><option>BS Computer Science</option><option>BS English</option><option>BS Zoology / Botany</option><option>BS Mathematics</option></>)}
+                      {isIntermediate ? (
+                        <>
+                          <option>F.A (Arts & Humanities)</option>
+                          <option>F.Sc Pre-Medical</option>
+                          <option>F.Sc Pre-Engineering</option>
+                          <option>ICS (Computer Science)</option>
+                        </>
+                      ) : (
+                        <>
+                          <option>BS Computer Science</option>
+                          <option>BS Chemistry</option>
+                          <option>BS Physics</option>
+                          <option>BS English</option>
+                          <option>BS Political Science</option>
+                          <option>BS Zoology / Botany</option>
+                          <option>BS Mathematics</option>
+                        </>
+                      )}
                     </select>
                   </div>
                   <div>
@@ -224,6 +250,13 @@ const ApplyPage = () => {
                     <label className="block text-xs font-bold text-gray-700 mb-1">{x.shift}</label>
                     <select name="shift" value={formData.shift} onChange={handleChange} className="w-full bg-white border border-gray-300 rounded-xl p-3 text-sm focus:ring-2 focus:ring-teal-500 outline-none">
                       <option value="Morning">{x.shiftMorning}</option><option value="Evening">{x.shiftEvening}</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">{x.quota}</label>
+                    <select name="quota" value={formData.quota} onChange={handleChange} className="w-full bg-white border border-gray-300 rounded-xl p-3 text-sm focus:ring-2 focus:ring-teal-500 outline-none">
+                      <option value="Open Merit">{x.quotaOpenMerit}</option>
+                      <option value="Reserved Quota">{x.quotaReserved}</option>
                     </select>
                   </div>
                 </div>
@@ -249,8 +282,8 @@ const ApplyPage = () => {
                   <div className="p-4 bg-gray-50 rounded-xl border border-gray-200">
                     <span className="text-xs font-bold text-teal-800 block mb-2">{x.matricRecord}</span>
                     <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                      <div><label className="block text-[11px] font-semibold text-gray-600 mb-1">{x.obtainedMarks}</label><input type="number" name="matricMarks" value={formData.matricMarks} onChange={handleChange} className="w-full bg-white border border-gray-300 rounded-lg p-2.5 text-sm outline-none" required /></div>
-                      <div><label className="block text-[11px] font-semibold text-gray-600 mb-1">{x.totalMarks}</label><input type="number" name="matricTotal" value={formData.matricTotal} onChange={handleChange} className="w-full bg-white border border-gray-300 rounded-lg p-2.5 text-sm outline-none" required /></div>
+                      <div><label className="block text-[11px] font-semibold text-gray-600 mb-1">{x.obtainedMarks}</label><input type="number" name="matricMarks" min="0" max={formData.matricTotal} value={formData.matricMarks} onChange={handleChange} className="w-full bg-white border border-gray-300 rounded-lg p-2.5 text-sm outline-none" required /></div>
+                      <div><label className="block text-[11px] font-semibold text-gray-600 mb-1">{x.totalMarks}</label><input type="number" name="matricTotal" min="1" value={formData.matricTotal} onChange={handleChange} className="w-full bg-white border border-gray-300 rounded-lg p-2.5 text-sm outline-none" required /></div>
                       <div><label className="block text-[11px] font-semibold text-gray-600 mb-1">{x.passingYear}</label><input type="text" name="matricYear" value={formData.matricYear} onChange={handleChange} className="w-full bg-white border border-gray-300 rounded-lg p-2.5 text-sm outline-none" required /></div>
                       <div><label className="block text-[11px] font-semibold text-gray-600 mb-1">{x.board}</label><input type="text" name="matricBoard" value={formData.matricBoard} onChange={handleChange} className="w-full bg-white border border-gray-300 rounded-lg p-2.5 text-sm outline-none" required /></div>
                     </div>
@@ -259,8 +292,8 @@ const ApplyPage = () => {
                     <div className="p-4 bg-teal-50/50 rounded-xl border border-teal-200">
                       <span className="text-xs font-bold text-teal-900 block mb-2">{x.intermediateRecord}</span>
                       <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                        <div><label className="block text-[11px] font-semibold text-gray-600 mb-1">{x.obtainedMarks}</label><input type="number" name="intermediateMarks" value={formData.intermediateMarks} onChange={handleChange} className="w-full bg-white border border-gray-300 rounded-lg p-2.5 text-sm outline-none" required={!isIntermediate} /></div>
-                        <div><label className="block text-[11px] font-semibold text-gray-600 mb-1">{x.totalMarks}</label><input type="number" name="intermediateTotal" value={formData.intermediateTotal} onChange={handleChange} className="w-full bg-white border border-gray-300 rounded-lg p-2.5 text-sm outline-none" required={!isIntermediate} /></div>
+                        <div><label className="block text-[11px] font-semibold text-gray-600 mb-1">{x.obtainedMarks}</label><input type="number" name="intermediateMarks" min="0" max={formData.intermediateTotal} value={formData.intermediateMarks} onChange={handleChange} className="w-full bg-white border border-gray-300 rounded-lg p-2.5 text-sm outline-none" required={!isIntermediate} /></div>
+                        <div><label className="block text-[11px] font-semibold text-gray-600 mb-1">{x.totalMarks}</label><input type="number" name="intermediateTotal" min="1" value={formData.intermediateTotal} onChange={handleChange} className="w-full bg-white border border-gray-300 rounded-lg p-2.5 text-sm outline-none" required={!isIntermediate} /></div>
                         <div><label className="block text-[11px] font-semibold text-gray-600 mb-1">{x.passingYear}</label><input type="text" name="intermediateYear" value={formData.intermediateYear} onChange={handleChange} className="w-full bg-white border border-gray-300 rounded-lg p-2.5 text-sm outline-none" required={!isIntermediate} /></div>
                         <div><label className="block text-[11px] font-semibold text-gray-600 mb-1">{x.board}</label><input type="text" name="intermediateBoard" value={formData.intermediateBoard} onChange={handleChange} className="w-full bg-white border border-gray-300 rounded-lg p-2.5 text-sm outline-none" required={!isIntermediate} /></div>
                       </div>
@@ -269,6 +302,7 @@ const ApplyPage = () => {
                 </div>
               </div>
               <div className="pt-4">
+                {submitError && <p className="mb-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-semibold text-rose-700" role="alert">{submitError}</p>}
                 <button type="submit" disabled={loading} className="w-full bg-[#009688] hover:bg-teal-700 text-white font-semibold py-4 rounded-xl shadow-md transition duration-200 text-sm tracking-wide uppercase">
                   {loading? 'Submitting...' : x.submit}
                 </button>

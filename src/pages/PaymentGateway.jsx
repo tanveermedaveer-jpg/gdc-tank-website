@@ -62,7 +62,15 @@ export default function PaymentGateway() {
   });
 
   // Verification Form State
-  const [trxId, setTrxId] = useState('');
+  const [trxId, setTrxId] = useState(() => {
+    if (location.state?.trxId) return location.state.trxId;
+    try {
+      return JSON.parse(sessionStorage.getItem('casdct_current_applicant') || '{}').trxId || '';
+    } catch (error) {
+      console.warn('Unable to restore the current applicant transaction ID:', error);
+      return '';
+    }
+  });
   const [receiptFile, setReceiptFile] = useState(null);
   const [receiptPreview, setReceiptPreview] = useState('');
   const [notes, setNotes] = useState('');

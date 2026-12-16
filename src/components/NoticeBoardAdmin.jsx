@@ -12,6 +12,7 @@ import {
   Save
 } from 'lucide-react';
 import { adminRequest, subscribeHomeContent } from '../lib/adminApi';
+import MeritListMention from './MeritListMention';
 import {
   DEFAULT_NOTICE_BOARD_CONTENT,
   normalizeNoticeBoardContent
@@ -182,8 +183,8 @@ export default function NoticeBoardAdmin({ showToast }) {
               <div className="portal-ticker-label">Announcements</div>
               <div className="portal-ticker-window">
                 <div className="portal-ticker-track">
-                  <span>{draft.tickerAnnouncements.join('  •  ')}</span>
-                  <span aria-hidden="true">{draft.tickerAnnouncements.join('  •  ')}</span>
+                  <span><MeritListMention text={draft.tickerAnnouncements.join('  •  ')} inverted /></span>
+                  <span aria-hidden="true"><MeritListMention text={draft.tickerAnnouncements.join('  •  ')} linkTabIndex={-1} inverted /></span>
                 </div>
               </div>
             </div>
@@ -211,12 +212,12 @@ export default function NoticeBoardAdmin({ showToast }) {
                     <span className="portal-live"><i /> Live Notice</span>
                   </header>
                   <div className="portal-card-content">
-                    <span className="portal-urgent">{draft.urgentLabel}</span>
-                    <h2>{draft.title || 'Notice title preview'}</h2>
-                    <p className="portal-intro">{draft.summary || 'Notice summary preview'}</p>
+                    <span className="portal-urgent"><MeritListMention text={draft.urgentLabel} /></span>
+                    <h2><MeritListMention text={draft.title || 'Notice title preview'} /></h2>
+                    <p className="portal-intro"><MeritListMention text={draft.summary || 'Notice summary preview'} /></p>
                     <h3 className="portal-guidelines-title">Important Guidelines:</h3>
                     <ul className="portal-guidelines">
-                      {draft.guidelines.map((line, index) => <li key={`${index}-${line}`}><Check size={14} /><span>{line}</span></li>)}
+                      {draft.guidelines.map((line, index) => <li key={`${index}-${line}`}><Check size={14} /><span><MeritListMention text={line} /></span></li>)}
                     </ul>
                     <div className="portal-contact-bar">
                       <span><Phone size={13} /><span>{draft.helpdeskPhone}</span></span>
@@ -237,9 +238,9 @@ export default function NoticeBoardAdmin({ showToast }) {
                   <div className="portal-instructions-content" dir="rtl" lang="ur">
                     <h3>ضروری ہدایات</h3>
                     <ol>
-                      {draft.instructions.map((line, index) => <li key={`${index}-${line}`}><span className="portal-instruction-number">{index + 1}</span><span>{line}</span></li>)}
+                      {draft.instructions.map((line, index) => <li key={`${index}-${line}`}><span className="portal-instruction-number">{index + 1}</span><span><MeritListMention text={line} /></span></li>)}
                     </ol>
-                    <div className="portal-deadline"><span>{draft.deadlineUrdu}</span><span dir="ltr" lang="en">{draft.deadlineEnglish}</span></div>
+                    <div className="portal-deadline"><span><MeritListMention text={draft.deadlineUrdu} /></span><span dir="ltr" lang="en"><MeritListMention text={draft.deadlineEnglish} /></span></div>
                   </div>
                 </article>
               </div>

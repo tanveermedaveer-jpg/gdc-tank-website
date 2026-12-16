@@ -420,6 +420,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
   const [circulars, setCirculars] = useState([]);
   const [circularTitle, setCircularTitle] = useState('');
   const [circularPublishDate, setCircularPublishDate] = useState(getTodayDateValue);
+  const [circularCategory, setCircularCategory] = useState('Circular');
   const [circularFile, setCircularFile] = useState(null);
   const [circularsLoading, setCircularsLoading] = useState(false);
   const [circularsError, setCircularsError] = useState('');
@@ -1222,7 +1223,8 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
     try {
       const data = await adminFileRequest('admin.circular.save', {
         title: circularTitle.trim(),
-        publishDate: circularPublishDate
+        publishDate: circularPublishDate,
+        category: circularCategory
       }, circularFile, 'circular_file');
       setCirculars((current) => [data, ...current.filter((item) => item.id !== data.id)].sort((a, b) =>
         (b.publish_date || '').localeCompare(a.publish_date || '') ||
@@ -1230,6 +1232,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
       ));
       setCircularTitle('');
       setCircularPublishDate(getTodayDateValue());
+      setCircularCategory('Circular');
       setCircularFile(null);
       form.reset();
       showToast('Examination circular published successfully.', 'success');
@@ -1795,7 +1798,12 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                               <span className="mt-0.5 rounded-lg bg-sky-50 p-2 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300"><FileText className="h-4 w-4" /></span>
                               <div className="min-w-0 flex-1">
                                 <p className="break-words text-sm font-semibold text-slate-800 dark:text-slate-100">{circular.title || circular.filename || 'Untitled circular'}</p>
-                                <p className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-500"><CalendarDays className="h-3 w-3" />Published {formatDashboardDate(getCircularDate(circular))}</p>
+                                <div className="mt-2 flex flex-wrap items-center gap-2">
+                                  <span className="rounded-full bg-teal-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-teal-800 dark:bg-teal-950/50 dark:text-teal-300">
+                                    {circular.category || 'Circular'}
+                                  </span>
+                                  <p className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400"><CalendarDays className="h-3 w-3" />Published {formatDashboardDate(getCircularDate(circular))}</p>
+                                </div>
                               </div>
                             </li>
                           ))}
@@ -2691,7 +2699,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
 
                 <form id="circular-upload" onSubmit={handleUploadCircular} className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div className="md:col-span-2">
-                    <label htmlFor="circular-title" className="mb-1 block text-xs font-bold uppercase text-slate-500">Document Title</label>
+                    <label htmlFor="circular-title" className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Document Title</label>
                     <input
                       id="circular-title"
                       type="text"
@@ -2700,33 +2708,47 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                       value={circularTitle}
                       onChange={(event) => setCircularTitle(event.target.value)}
                       placeholder="For example: Intermediate Annual-I Date Sheet"
-                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold dark:border-slate-700 dark:bg-slate-800"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-900 outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                     />
                   </div>
                   <div>
-                    <label htmlFor="circular-publish-date" className="mb-1 block text-xs font-bold uppercase text-slate-500">Publish Date</label>
+                    <label htmlFor="circular-publish-date" className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Publish Date</label>
                     <input
                       id="circular-publish-date"
                       type="date"
                       required
                       value={circularPublishDate}
                       onChange={(event) => setCircularPublishDate(event.target.value)}
-                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold dark:border-slate-700 dark:bg-slate-800"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-900 outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                     />
                   </div>
                   <div>
-                    <label htmlFor="circular-file" className="mb-1 block text-xs font-bold uppercase text-slate-500">PDF File</label>
+                    <label htmlFor="circular-category" className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Category</label>
+                    <select
+                      id="circular-category"
+                      value={circularCategory}
+                      onChange={(event) => setCircularCategory(event.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-900 outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    >
+                      <option value="Date Sheet">Date Sheet</option>
+                      <option value="Result">Result</option>
+                      <option value="Circular">Circular</option>
+                      <option value="Notice">Notice</option>
+                    </select>
+                  </div>
+                  <div className="md:col-span-2">
+                    <label htmlFor="circular-file" className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">PDF File</label>
                     <input
                       id="circular-file"
                       type="file"
                       required
                       accept=".pdf,application/pdf"
                       onChange={(event) => setCircularFile(event.target.files?.[0] || null)}
-                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700 outline-none transition file:mr-3 file:rounded-lg file:border-0 file:bg-teal-50 file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-teal-800 hover:file:bg-teal-100 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:file:bg-teal-950/50 dark:file:text-teal-300"
                     />
                   </div>
-                  <div className="flex items-center justify-between gap-3 md:col-span-2">
-                    <span className="truncate text-xs text-slate-500">
+                  <div className="flex flex-col items-start justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800 sm:flex-row sm:items-center md:col-span-2">
+                    <span className="min-w-0 text-xs text-slate-500 dark:text-slate-400">
                       {circularFile ? `${circularFile.name} (${(circularFile.size / (1024 * 1024)).toFixed(2)} MB)` : 'Select a PDF file (maximum 10 MB).'}
                     </span>
                     <button
@@ -2767,47 +2789,52 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                 ) : circulars.length === 0 ? (
                   <p className="p-6 text-sm text-slate-500">No examination circulars have been published.</p>
                 ) : (
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {circulars.map((circular) => {
-                      return (
-                        <div key={circular.id} className="flex flex-wrap items-center justify-between gap-4 p-4 sm:px-6">
-                          <div className="min-w-0">
-                            <p className="break-words text-sm font-bold text-slate-900 dark:text-white">{circular.title}</p>
-                            <p className="mt-1 text-xs text-slate-500">
+                  <ul className="space-y-3 p-4 sm:p-5">
+                    {circulars.map((circular) => (
+                      <li key={circular.id} className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 shadow-sm transition hover:border-teal-200 hover:shadow-md dark:border-slate-700 dark:bg-slate-800/60 dark:hover:border-teal-800 sm:flex-row sm:items-center">
+                        <div className="min-w-0">
+                          <div className="mb-2 flex flex-wrap items-center gap-2">
+                            <span className="rounded-full bg-teal-50 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wide text-teal-800 dark:bg-teal-950/50 dark:text-teal-300">
+                              {circular.category || 'Circular'}
+                            </span>
+                            <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                              <CalendarDays className="h-3 w-3" />
                               Published {circular.publish_date ? new Date(`${circular.publish_date}T00:00:00`).toLocaleDateString() : 'Date not set'}
-                              {' · '}{circular.filename || circular.file_name || 'PDF file'}
-                            </p>
+                            </span>
                           </div>
-                          <div className="flex shrink-0 items-center gap-2">
-                            {circularFileUrls[circular.id] ? (
-                              <a
-                                href={circularFileUrls[circular.id]}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-teal-700 hover:bg-teal-50 dark:border-slate-700 dark:text-teal-300 dark:hover:bg-slate-800"
-                              >
-                                View PDF
-                              </a>
-                            ) : (
-                              <span className="text-xs text-slate-500">PDF unavailable</span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteCircular(circular)}
-                              disabled={deletingCircularId === circular.id}
-                              aria-label={`Delete ${circular.title}`}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900 dark:text-rose-300 dark:hover:bg-rose-950"
-                            >
-                              {deletingCircularId === circular.id
-                                ? <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                                : <Trash2 className="h-3.5 w-3.5" />}
-                              Delete
-                            </button>
-                          </div>
+                          <p className="break-words text-sm font-bold text-slate-900 dark:text-white">{circular.title}</p>
+                          <p className="mt-1 break-all text-[11px] text-slate-500 dark:text-slate-400">{circular.filename || circular.file_name || 'PDF file'}</p>
                         </div>
-                      );
-                    })}
-                  </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          {circularFileUrls[circular.id] ? (
+                            <a
+                              href={circularFileUrls[circular.id]}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-2 rounded-xl border border-teal-200 bg-white px-3.5 py-2.5 text-xs font-bold text-teal-800 transition hover:bg-teal-50 dark:border-teal-900 dark:bg-slate-900 dark:text-teal-300 dark:hover:bg-teal-950/40"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              View PDF
+                            </a>
+                          ) : (
+                            <span className="text-xs text-slate-500">PDF unavailable</span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCircular(circular)}
+                            disabled={deletingCircularId === circular.id}
+                            aria-label={`Delete ${circular.title}`}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 py-2.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-50 disabled:cursor-wait disabled:opacity-50 dark:border-rose-900 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-rose-950/60"
+                          >
+                            {deletingCircularId === circular.id
+                              ? <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                              : <Trash2 className="h-3.5 w-3.5" />}
+                            Delete
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </section>
             </div>

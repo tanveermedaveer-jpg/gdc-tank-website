@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { subscribeHomeContent } from '../lib/adminApi';
 import { DEFAULT_NOTICE_BOARD_CONTENT } from '../lib/siteContentDefaults';
+import MeritListMention from './MeritListMention';
 
 export default function NewsTicker() {
   const [announcements, setAnnouncements] = useState(DEFAULT_NOTICE_BOARD_CONTENT.tickerAnnouncements);
@@ -20,8 +21,8 @@ export default function NewsTicker() {
       <div className="portal-ticker-label">Announcements</div>
       <div className="portal-ticker-window" aria-label="College announcements">
         <div className={`portal-ticker-track${reverse ? ' portal-ticker-reverse' : ''}`}>
-          <span>{tickerText}</span>
-          <span aria-hidden="true">{tickerText}</span>
+          <span><MeritListMention text={tickerText} inverted /></span>
+          <span aria-hidden="true"><MeritListMention text={tickerText} linkTabIndex={-1} inverted /></span>
         </div>
       </div>
       <div className="portal-ticker-controls">

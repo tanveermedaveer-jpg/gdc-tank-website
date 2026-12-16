@@ -719,7 +719,7 @@ export const adminFileRequest = async (action, payload = {}, file) => {
       file_name: file?.name || 'circular.pdf',
       publish_date: pubDate,
       created_at: new Date().toISOString(),
-      category: payload.category || 'General',
+      category: payload.category || 'Circular',
       size: file ? `${Math.round(file.size / 1024)} KB` : 'PDF'
     };
     list.unshift(newItem);

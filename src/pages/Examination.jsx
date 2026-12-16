@@ -193,18 +193,22 @@ export default function Examination() {
                       </p>
                     ) : circulars.map((circular) => {
                       const fileUrl = circular.public_url || circular.file_url || circular.url || '';
-                      const publishedDate = new Date(`${circular.publish_date}T00:00:00`)
-                        .toLocaleDateString(language === 'ur' ? 'ur-PK' : 'en-PK', {
+                      const publishedDate = circular.publish_date
+                        ? new Date(`${circular.publish_date}T00:00:00`).toLocaleDateString(language === 'ur' ? 'ur-PK' : 'en-PK', {
                           year: 'numeric',
                           month: 'short',
                           day: 'numeric'
-                        });
+                        })
+                        : (language === 'ur' ? 'تاریخ دستیاب نہیں' : 'Date not recorded');
 
                       return (
                         <div key={circular.id} className="bg-white p-3 rounded-lg border border-slate-100 flex justify-between items-start gap-3 group shadow-sm hover:shadow transition-shadow">
                           <div className="min-w-0">
                             <span className="font-bold text-xs sm:text-sm text-slate-800 block leading-tight break-words">{circular.title}</span>
-                            <span className="text-[10px] text-slate-400 block mt-1">
+                            <span className="mt-2 inline-flex items-center rounded-full bg-teal-50 px-2.5 py-1 text-[10px] font-bold text-teal-800 dark:bg-teal-950/40 dark:text-teal-300">
+                              {circular.category || (language === 'ur' ? 'سرکلر' : 'Circular')}
+                            </span>
+                            <span className="text-[10px] text-slate-400 block mt-2">
                               {language === 'ur' ? 'تاریخ اشاعت:' : 'Published:'} {publishedDate}
                             </span>
                           </div>

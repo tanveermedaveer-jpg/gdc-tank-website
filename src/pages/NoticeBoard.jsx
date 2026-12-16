@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { subscribeHomeContent } from '../lib/adminApi';
 import { markNoticeDismissed } from '../lib/noticeModalSession';
+import MeritListMention from '../components/MeritListMention';
 import {
   DEFAULT_NOTICE_BOARD_CONTENT,
   normalizeNoticeBoardContent
@@ -70,14 +71,14 @@ export default function NoticeBoard() {
             </header>
 
             <div className="portal-card-content">
-              <span className="portal-urgent">{noticeBoard.urgentLabel}</span>
-              <h2>{noticeBoard.title}</h2>
-              <p className="portal-intro">{noticeBoard.summary}</p>
+              <span className="portal-urgent"><MeritListMention text={noticeBoard.urgentLabel} /></span>
+              <h2><MeritListMention text={noticeBoard.title} /></h2>
+              <p className="portal-intro"><MeritListMention text={noticeBoard.summary} /></p>
 
               <h3 className="portal-guidelines-title">Important Guidelines:</h3>
               <ul className="portal-guidelines">
                 {noticeBoard.guidelines.map((item, index) => (
-                  <li key={`${index}-${item}`}><Check aria-hidden="true" size={15} /><span>{item}</span></li>
+                  <li key={`${index}-${item}`}><Check aria-hidden="true" size={15} /><span><MeritListMention text={item} /></span></li>
                 ))}
               </ul>
 
@@ -112,8 +113,8 @@ export default function NoticeBoard() {
                 ))}
               </ol>
               <div className="portal-deadline">
-                <span>{noticeBoard.deadlineUrdu}</span>
-                <span lang="en" dir="ltr">{noticeBoard.deadlineEnglish}</span>
+                <span><MeritListMention text={noticeBoard.deadlineUrdu} /></span>
+                <span lang="en" dir="ltr"><MeritListMention text={noticeBoard.deadlineEnglish} /></span>
               </div>
             </div>
           </article>

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRight, Download, FileText, Search, Trophy } from 'lucide-react';
+import { ArrowRight, Award, CalendarDays, ClipboardList, Search, Trophy } from 'lucide-react';
 import { subscribePublishedMeritLists } from '../lib/meritLists';
+import { COLLEGE_NAME, formatMeritListDate, formatMeritListRound } from '../lib/meritListUtils';
 
 const programFilters = [
   'All Programs',
@@ -31,12 +32,21 @@ const matchesProgramFilter = (list, filter) => {
   return list.program === filter;
 };
 
-const formatDate = (date) => {
-  if (!date) return 'Date not specified';
-  const parsed = new Date(`${date}T00:00:00`);
-  return Number.isNaN(parsed.getTime())
-    ? date
-    : parsed.toLocaleDateString('en-PK', { year: 'numeric', month: 'short', day: 'numeric' });
+const matchesSearch = (list, search) => {
+  const query = search.trim().toLowerCase();
+  if (!query) return true;
+  const metadata = [list.title, list.program, list.program_level, list.quota, list.session, list.id];
+  const studentRows = (list.student_rows || []).flatMap((student) => [
+    student.studentName,
+    student.fatherName,
+    student.applicationId,
+    student.rollNumber,
+    student.remarks,
+    student.meritStatus
+  ]);
+  return [...metadata, ...studentRows].some((value) =>
+    String(value || '').toLowerCase().includes(query)
+  );
 };
 
 export default function MeritList() {
@@ -82,20 +92,12 @@ export default function MeritList() {
     [lists, program]
   );
 
-  const visibleLists = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return lists.filter((list) => {
-      if (!matchesProgramFilter(list, program)) return false;
-      if (round !== 'All Rounds' && Number(list.round_number) !== Number(round)) return false;
-      if (quota !== 'All Quotas' && list.quota !== quota) return false;
-      if (!query) return true;
-      return (list.student_rows || []).some((student) => [
-        student.studentName,
-        student.applicationId,
-        student.rollNumber
-      ].some((value) => String(value || '').toLowerCase().includes(query)));
-    });
-  }, [lists, program, quota, round, search]);
+  const visibleLists = useMemo(() => lists.filter((list) => {
+    if (!matchesProgramFilter(list, program)) return false;
+    if (round !== 'All Rounds' && Number(list.round_number) !== Number(round)) return false;
+    if (quota !== 'All Quotas' && list.quota !== quota) return false;
+    return matchesSearch(list, search);
+  }), [lists, program, quota, round, search]);
 
   const updateProgram = (value) => {
     setProgram(value);
@@ -116,7 +118,7 @@ export default function MeritList() {
           </div>
           <h1 className="mt-4 font-serif text-3xl font-extrabold sm:text-5xl">Published Merit Lists</h1>
           <p className="mt-3 max-w-2xl text-sm leading-6 text-emerald-100 sm:text-base">
-            Search official program, quota, and round-wise merit lists published by Captain Ashfaq Shaheed Degree College, Tank.
+            Browse official program, quota, and round-wise merit lists published by {COLLEGE_NAME}.
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <Link to="/admission" className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-bold text-emerald-950 hover:bg-emerald-50">
@@ -159,72 +161,88 @@ export default function MeritList() {
               </select>
             </label>
             <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-              Student Name, Application ID, or Roll Number
-              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search published student rows" className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-white" />
+              Search list or student name, father name, ID, or roll number
+              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search published merit lists" className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-white" />
             </label>
           </div>
         </section>
 
-        <section className="mt-7 space-y-5" aria-live="polite">
+        <section className="mt-7" aria-live="polite">
           {isLoading ? (
             <p className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900" role="status">Loading published merit lists…</p>
           ) : loadError ? (
             <p className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm font-semibold text-rose-700" role="alert">{loadError}</p>
           ) : visibleLists.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-12 text-center dark:border-slate-700 dark:bg-slate-900">
-              <FileText className="mx-auto h-8 w-8 text-slate-400" />
+              <ClipboardList className="mx-auto h-8 w-8 text-slate-400" />
               <h2 className="mt-3 font-bold text-slate-800 dark:text-white">No matching published lists</h2>
               <p className="mt-1 text-sm text-slate-500">Try another program, round, quota, or search term.</p>
             </div>
-          ) : visibleLists.map((list) => {
-            const query = search.trim().toLowerCase();
-            const students = (list.student_rows || []).filter((student) => !query || [
-              student.studentName,
-              student.applicationId,
-              student.rollNumber
-            ].some((value) => String(value || '').toLowerCase().includes(query)));
-            return (
-              <article key={list.id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex flex-col gap-4 border-b border-slate-100 p-5 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between sm:p-6">
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-extrabold uppercase tracking-[.16em] text-teal-700 dark:text-teal-400">{list.session} · {list.quota}</p>
-                    <p className="mt-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">Captain Ashfaq Shaheed Degree College, Tank</p>
-                    <h2 className="mt-1 text-lg font-extrabold text-slate-900 dark:text-white">{list.program}</h2>
-                    <p className="mt-1 text-xs text-slate-500">{list.program_level} · {list.round_number}{list.round_number === 1 ? 'st' : list.round_number === 2 ? 'nd' : 'rd'} Merit List · Published {formatDate(list.published_date)}</p>
-                  </div>
-                  <a href={list.pdf_url} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-3 text-xs font-bold text-white hover:bg-teal-800">
-                    <Download className="h-4 w-4" /> View / Download PDF
-                  </a>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[640px] text-left text-xs">
-                    <thead className="bg-slate-50 text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:bg-slate-800 dark:text-slate-300">
-                      <tr>
-                        <th className="px-5 py-3">Rank</th>
-                        <th className="px-5 py-3">Application ID</th>
-                        <th className="px-5 py-3">Roll Number</th>
-                        <th className="px-5 py-3">Student Name</th>
-                        <th className="px-5 py-3">Marks</th>
-                        <th className="px-5 py-3">Merit</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {students.map((student) => (
-                        <tr key={student.applicationId} className="text-slate-700 dark:text-slate-200">
-                          <td className="px-5 py-3 font-bold">#{student.rank}</td>
-                          <td className="px-5 py-3 font-semibold text-teal-800 dark:text-teal-300">{student.applicationId}</td>
-                          <td className="px-5 py-3">{student.rollNumber || '—'}</td>
-                          <td className="px-5 py-3 font-semibold">{student.studentName}</td>
-                          <td className="px-5 py-3">{student.marksObtained}/{student.marksTotal}</td>
-                          <td className="px-5 py-3 font-bold">{Number(student.meritPct).toFixed(2)}%</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </article>
-            );
-          })}
+          ) : (
+            <>
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">
+                  {visibleLists.length} published merit list{visibleLists.length === 1 ? '' : 's'}
+                </p>
+                {search || program !== 'All Programs' || round !== 'All Rounds' || quota !== 'All Quotas' ? (
+                  <Link to="/merit-list" className="text-xs font-bold text-teal-700 hover:underline dark:text-teal-300">
+                    View All Merit Lists
+                  </Link>
+                ) : null}
+              </div>
+              <div className="grid gap-5 lg:grid-cols-2">
+                {visibleLists.map((list) => (
+                  <article key={list.id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow hover:shadow-md dark:border-slate-800 dark:bg-slate-900">
+                    <div className="border-b border-slate-100 bg-gradient-to-r from-emerald-950 to-teal-800 px-5 py-4 text-white dark:border-slate-800">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span className="rounded-xl bg-white/10 p-2.5"><Award className="h-5 w-5 text-amber-300" /></span>
+                          <div className="min-w-0">
+                            <p className="truncate text-[10px] font-bold uppercase tracking-[.15em] text-teal-200">{list.session || '2026-27'} · {list.quota}</p>
+                            <h2 className="mt-1 truncate text-base font-extrabold">{list.program}</h2>
+                          </div>
+                        </div>
+                        <span className="shrink-0 rounded-full bg-amber-300/15 px-3 py-1 text-[10px] font-extrabold text-amber-200">
+                          {formatMeritListRound(list.round_number)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="p-5">
+                      <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">{COLLEGE_NAME}</p>
+                      <div className="mt-4 grid grid-cols-2 gap-3">
+                        <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
+                          <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Program</p>
+                          <p className="mt-1 text-sm font-bold text-slate-800 dark:text-white">{list.program}</p>
+                        </div>
+                        <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
+                          <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Quota</p>
+                          <p className="mt-1 text-sm font-bold text-slate-800 dark:text-white">{list.quota}</p>
+                        </div>
+                        <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
+                          <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Merit List No.</p>
+                          <p className="mt-1 text-sm font-bold text-slate-800 dark:text-white">{list.round_number}</p>
+                        </div>
+                        <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
+                          <p className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                            <CalendarDays className="h-3 w-3" /> Published Date
+                          </p>
+                          <p className="mt-1 text-sm font-bold text-slate-800 dark:text-white">{formatMeritListDate(list.published_date)}</p>
+                        </div>
+                      </div>
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {(list.student_rows || []).length} student{(list.student_rows || []).length === 1 ? '' : 's'} listed
+                        </p>
+                        <Link to={`/merit-list/${encodeURIComponent(list.id)}`} className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-teal-800">
+                          View Merit List <ArrowRight className="h-4 w-4" />
+                        </Link>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </>
+          )}
         </section>
       </main>
     </div>

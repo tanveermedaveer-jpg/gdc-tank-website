@@ -4,6 +4,8 @@
 
 Online admission applications, payment verification details, and published merit lists are stored in the browser. Application and published-list records use `localStorage`; receipt images and generated PDFs use IndexedDB. No external database, environment variables, migration, or backend service is required.
 
+Each published merit list keeps a complete student-row snapshot in browser storage and has a dedicated `/merit-list/:id` detail page. The detail page and generated PDF show rank, tracking ID, student and father names, marks, percentage, and status. Directory cards and search filters link to these permanent local routes.
+
 The browser-local admin login retains the project's existing default credentials:
 
 - Username: `Shabir Ahmad`

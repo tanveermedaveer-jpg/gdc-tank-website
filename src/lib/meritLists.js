@@ -337,16 +337,18 @@ export const savePublishedMeritList = async ({ program, programLevel, quota, rou
       applicationId: student.regId,
       rollNumber: student.rollNumber || '',
       studentName: student.fullName,
+      fatherName: student.fatherName || '',
       marksObtained: Number(student.marksObtained),
       marksTotal: Number(student.marksTotal),
       meritPct: Number(student.meritPct),
-      meritStatus: student.meritStatus
+      meritStatus: student.meritStatus || 'Pending',
+      remarks: student.remarks || student.meritStatus || 'Pending'
     }));
 
-  const document = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const document = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const pageWidth = document.internal.pageSize.getWidth();
   const pageHeight = document.internal.pageSize.getHeight();
-  const left = 16;
+  const left = 10;
   const right = pageWidth - left;
   const listRound = Number(round);
   const suffix = listRound === 1 ? 'st' : listRound === 2 ? 'nd' : 'rd';
@@ -354,7 +356,7 @@ export const savePublishedMeritList = async ({ program, programLevel, quota, rou
 
   const drawHeader = (pageNumber) => {
     document.setFillColor(8, 77, 60);
-    document.rect(0, 0, pageWidth, 36, 'F');
+    document.rect(0, 0, pageWidth, 35, 'F');
     document.setTextColor(255, 255, 255);
     document.setFont('helvetica', 'bold');
     document.setFontSize(15);
@@ -367,39 +369,43 @@ export const savePublishedMeritList = async ({ program, programLevel, quota, rou
     document.setTextColor(30, 41, 59);
     document.setFont('helvetica', 'bold');
     document.setFontSize(8);
-    document.text('Rank', left, 45);
-    document.text('Application ID', left + 13, 45);
-    document.text('Roll No.', left + 52, 45);
-    document.text('Student Name', left + 76, 45);
-    document.text('Marks', right - 29, 45);
-    document.text('Merit %', right, 45, { align: 'right' });
+    document.text('Rank', left, 44);
+    document.text('Application / Tracking ID', 24, 44);
+    document.text('Student Name', 69, 44);
+    document.text('Father Name', 122, 44);
+    document.text('Total Marks', 177, 44);
+    document.text('Obtained Marks', 204, 44);
+    document.text('Percentage', 228, 44);
+    document.text('Remarks / Status', 255, 44);
     document.setDrawColor(15, 118, 110);
-    document.line(left, 48, right, 48);
+    document.line(left, 47, right, 47);
     document.setFont('helvetica', 'normal');
     document.setFontSize(7);
     document.text(`Page ${pageNumber}`, right, pageHeight - 10, { align: 'right' });
   };
 
   drawHeader(1);
-  let y = 55;
+  let y = 54;
   students.forEach((student, index) => {
-    if (y > pageHeight - 18) {
+    if (y > pageHeight - 17) {
       document.addPage();
       drawHeader(document.getNumberOfPages());
-      y = 55;
+      y = 54;
     }
     if (index % 2 === 0) {
       document.setFillColor(241, 245, 249);
-      document.rect(left, y - 5, right - left, 9, 'F');
+      document.rect(left, y - 5, right - left, 8, 'F');
     }
     document.setTextColor(30, 41, 59);
     document.text(String(student.rank), left, y);
-    document.text(student.applicationId.slice(0, 18), left + 13, y);
-    document.text(student.rollNumber.slice(0, 10) || '-', left + 52, y);
-    document.text(document.splitTextToSize(student.studentName, 61)[0], left + 76, y);
-    document.text(`${student.marksObtained}/${student.marksTotal}`, right - 29, y);
-    document.text(`${student.meritPct.toFixed(2)}%`, right, y, { align: 'right' });
-    y += 9;
+    document.text(document.splitTextToSize(student.applicationId, 42)[0], 24, y);
+    document.text(document.splitTextToSize(student.studentName, 50)[0], 69, y);
+    document.text(document.splitTextToSize(student.fatherName || '-', 50)[0], 122, y);
+    document.text(String(student.marksTotal), 177, y);
+    document.text(String(student.marksObtained), 204, y);
+    document.text(`${student.meritPct.toFixed(2)}%`, 228, y);
+    document.text(document.splitTextToSize(student.remarks, 34)[0], 255, y);
+    y += 8;
   });
 
   const pdfBlob = document.output('blob');

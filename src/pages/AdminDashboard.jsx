@@ -5,7 +5,8 @@ import {
   Menu, Settings, HelpCircle, LogOut, LayoutGrid, FileText, CreditCard, ImageIcon,
   GraduationCap, CheckCircle, XCircle, Plus, Trash2, AlertTriangle, ClipboardList, FileUp,
   Moon, Sun, UserCheck, RefreshCw, Edit3,
-  Upload, Megaphone, ExternalLink
+  Upload, Megaphone, ExternalLink, TrendingUp, TrendingDown, Minus, CalendarDays,
+  BarChart3, CircleDollarSign
 } from 'lucide-react';
 
 import principalImg from '../assets/principal.jpg';
@@ -63,6 +64,149 @@ const hasFeeRecord = (admission) => Boolean(
 
 const getSessionLabel = (admission) =>
   admission.session || admission.academicSession || admission.academic_session || 'Session not specified';
+
+const getDashboardProgramGroup = (program) => {
+  const label = String(program || '').trim();
+  const normalized = label.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if ((normalized.startsWith('bs ') || normalized.startsWith('bscs')) && normalized.includes('computer science')) {
+    return 'BS Computer Science';
+  }
+  if (normalized === 'bscs') return 'BS Computer Science';
+  if (normalized.includes('pre medical') || normalized.includes('premedical')) return 'F.Sc Pre-Medical';
+  if (normalized.includes('pre engineering') || normalized.includes('preengineering')) return 'F.Sc Pre-Engineering';
+  if (normalized.startsWith('bs ')) return 'BS Program 4-Year';
+  return label || 'Program not specified';
+};
+
+const parseDashboardDate = (value) => {
+  if (!value) return null;
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(value))
+    ? new Date(`${value}T00:00:00`)
+    : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+
+const getAdmissionDate = (admission) => parseDashboardDate(
+  admission.appliedAt || admission.submittedAt || admission.applied_at || admission.submitted_at
+);
+
+const getCircularDate = (circular) => parseDashboardDate(
+  circular.publish_date || circular.published_at || circular.publishedAt || circular.created_at
+);
+
+const formatDashboardDate = (date) => date
+  ? date.toLocaleDateString('en-PK', { year: 'numeric', month: 'short', day: 'numeric' })
+  : 'Date not recorded';
+
+const formatDashboardAmount = (amount) => `Rs ${Number(amount || 0).toLocaleString()}`;
+
+const getShortProgramLabel = (program) => ({
+  'BS Computer Science': 'BS Comp. Sci.',
+  'F.Sc Pre-Medical': 'FSc Pre-Med',
+  'F.Sc Pre-Engineering': 'FSc Pre-Eng',
+  'BS Program 4-Year': 'BS 4-Year'
+}[program] || (program.length > 16 ? `${program.slice(0, 13)}...` : program));
+
+const AdmissionsProgramLineChart = ({ data }) => {
+  if (!data.length) {
+    return <p className="py-12 text-center text-sm text-slate-500">No admission applications are recorded yet.</p>;
+  }
+
+  const chartTop = 18;
+  const chartBottom = 164;
+  const chartLeft = 42;
+  const chartRight = 504;
+  const maxValue = Math.max(...data.map((item) => item.count), 1);
+  const points = data.map((item, index) => ({
+    ...item,
+    x: data.length === 1 ? (chartLeft + chartRight) / 2 : chartLeft + index * ((chartRight - chartLeft) / (data.length - 1)),
+    y: chartBottom - (item.count / maxValue) * (chartBottom - chartTop)
+  }));
+  const line = points.map((point) => `${point.x},${point.y}`).join(' ');
+
+  return (
+    <svg role="img" aria-label="Admission applications by program" viewBox="0 0 520 220" className="w-full">
+      {Array.from({ length: 4 }, (_, index) => {
+        const ratio = index / 3;
+        const y = chartBottom - ratio * (chartBottom - chartTop);
+        return (
+          <g key={index}>
+            <line x1={chartLeft} x2={chartRight} y1={y} y2={y} stroke="currentColor" className="text-slate-200 dark:text-slate-700" strokeDasharray="3 5" />
+            <text x={chartLeft - 10} y={y + 4} textAnchor="end" className="fill-slate-400" fontSize="10">
+              {Math.round(maxValue * ratio)}
+            </text>
+          </g>
+        );
+      })}
+      <polyline points={line} fill="none" stroke="#0f766e" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      {points.map((point) => (
+        <g key={point.program}>
+          <circle cx={point.x} cy={point.y} r="5" fill="#0f766e" stroke="white" strokeWidth="2">
+            <title>{point.program}: {point.count} applications</title>
+          </circle>
+          <text x={point.x} y="190" textAnchor="middle" className="fill-slate-500 dark:fill-slate-400" fontSize="10">
+            {getShortProgramLabel(point.program)}
+          </text>
+        </g>
+      ))}
+    </svg>
+  );
+};
+
+const ProgramEnrollmentDonut = ({ data, total }) => {
+  if (!data.length) {
+    return <p className="py-12 text-center text-sm text-slate-500">Program enrollment will appear when applications are submitted.</p>;
+  }
+
+  const circumference = 2 * Math.PI * 42;
+  const colors = ['#0f766e', '#f59e0b', '#0284c7', '#8b5cf6', '#e11d48', '#64748b'];
+  let offset = 0;
+
+  return (
+    <div className="flex flex-col items-center gap-6 sm:flex-row sm:justify-center">
+      <div className="relative h-40 w-40 shrink-0">
+        <svg role="img" aria-label="Applications grouped by program" viewBox="0 0 120 120" className="h-full w-full -rotate-90">
+          <circle cx="60" cy="60" r="42" fill="none" stroke="currentColor" className="text-slate-100 dark:text-slate-800" strokeWidth="15" />
+          {data.map((item, index) => {
+            const length = (item.count / total) * circumference;
+            const circle = (
+              <circle
+                key={item.program}
+                cx="60"
+                cy="60"
+                r="42"
+                fill="none"
+                stroke={colors[index % colors.length]}
+                strokeWidth="15"
+                strokeDasharray={`${length} ${circumference - length}`}
+                strokeDashoffset={-offset}
+              >
+                <title>{item.program}: {item.count} applications</title>
+              </circle>
+            );
+            offset += length;
+            return circle;
+          })}
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center">
+          <span className="text-2xl font-extrabold text-slate-900 dark:text-white">{total.toLocaleString()}</span>
+          <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Applications</span>
+        </div>
+      </div>
+      <ul className="w-full space-y-2 sm:max-w-xs">
+        {data.map((item, index) => (
+          <li key={item.program} className="flex items-center justify-between gap-3 text-xs">
+            <span className="flex min-w-0 items-center gap-2 text-slate-600 dark:text-slate-300">
+              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: colors[index % colors.length] }} />
+              <span className="truncate">{item.program}</span>
+            </span>
+            <span className="font-bold text-slate-900 dark:text-white">{item.count.toLocaleString()}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+};
 
 const getSafeReceiptUrl = (value) => {
   if (typeof value !== 'string') return '';
@@ -824,6 +968,53 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
   );
   const feeRecordsCount = feeRecordAdmissions.length;
 
+  const admissionApplicationsByProgram = useMemo(() => {
+    const counts = admissions.reduce((result, admission) => {
+      const program = getDashboardProgramGroup(admission.program);
+      result[program] = (result[program] || 0) + 1;
+      return result;
+    }, {});
+    return Object.entries(counts)
+      .map(([program, count]) => ({ program, count }))
+      .sort((a, b) => a.program.localeCompare(b.program));
+  }, [admissions]);
+
+  const feeStatusByProgram = useMemo(() => {
+    const totals = admissions.reduce((result, admission) => {
+      if (!hasFeeRecord(admission)) return result;
+      const amount = Number(getAdmissionFeeAmount(admission));
+      if (!Number.isFinite(amount) || amount <= 0) return result;
+      const program = getDashboardProgramGroup(admission.program);
+      const current = result[program] || { program, collected: 0, pending: 0 };
+      if (admission.feeVerified === true) current.collected += amount;
+      else current.pending += amount;
+      result[program] = current;
+      return result;
+    }, {});
+    return Object.values(totals).sort((a, b) => a.program.localeCompare(b.program));
+  }, [admissions]);
+
+  const recentAdmissions = useMemo(() => [...admissions]
+    .sort((a, b) => (getAdmissionDate(b)?.getTime() || 0) - (getAdmissionDate(a)?.getTime() || 0))
+    .slice(0, 5), [admissions]);
+
+  const recentCirculars = useMemo(() => [...circulars]
+    .sort((a, b) => (getCircularDate(b)?.getTime() || 0) - (getCircularDate(a)?.getTime() || 0))
+    .slice(0, 5), [circulars]);
+
+  const applicationTrend = useMemo(() => {
+    const datedAdmissions = admissions
+      .map((admission) => getAdmissionDate(admission)?.getTime())
+      .filter((timestamp) => Number.isFinite(timestamp));
+    if (datedAdmissions.length === 0) return null;
+
+    const now = Date.now();
+    const thirtyDays = 30 * 24 * 60 * 60 * 1000;
+    const currentPeriod = datedAdmissions.filter((timestamp) => timestamp > now - thirtyDays && timestamp <= now).length;
+    const previousPeriod = datedAdmissions.filter((timestamp) => timestamp > now - (2 * thirtyDays) && timestamp <= now - thirtyDays).length;
+    return { change: currentPeriod - previousPeriod, currentPeriod };
+  }, [admissions]);
+
   const pendingMediaCount = useMemo(() => {
     return mediaUploads.filter(m => m.status === 'pending').length;
   }, [mediaUploads]);
@@ -1414,71 +1605,207 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
           {(activeTab === 'admissions' || activeTab === 'dashboard') && (
             <>
               {/* ---------------- TOP METRICS CARDS ---------------- */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                
-                {/* Metric 1: Total Admissions */}
-                <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-6 shadow-sm relative overflow-hidden flex items-center justify-between">
-                  <div>
-                    <div className="flex items-center gap-2.5 mb-2">
-                      <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold">
-                        <Users className="w-5 h-5" />
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 2xl:grid-cols-4">
+                <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-teal-50 text-teal-700 dark:bg-teal-950/50 dark:text-teal-300"><Users className="h-5 w-5" /></span>
+                      <div>
+                        <h2 className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Total Applications</h2>
+                        <p className="mt-1 text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">{admissions.length.toLocaleString()}</p>
                       </div>
-                      <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Total Admissions</span>
                     </div>
-                    <div className="text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight mt-1">
-                      {admissions.length.toLocaleString()}
-                    </div>
-                    <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 mt-2">
-                      <span>Applications recorded</span>
-                    </div>
+                    {applicationTrend ? (
+                      <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-bold ${applicationTrend.change < 0 ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'}`}>
+                        {applicationTrend.change > 0 ? <TrendingUp className="h-3 w-3" /> : applicationTrend.change < 0 ? <TrendingDown className="h-3 w-3" /> : <Minus className="h-3 w-3" />}
+                        {applicationTrend.change > 0 ? '+' : ''}{applicationTrend.change} vs prior 30 days
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-500 dark:bg-slate-800 dark:text-slate-400">No dates recorded</span>
+                    )}
                   </div>
-                  <Users className="w-24 h-24 text-emerald-500/5 dark:text-emerald-500/10 absolute -right-4 -bottom-4 pointer-events-none" />
-                </div>
+                  <p className="mt-4 text-xs text-slate-500 dark:text-slate-400">
+                    {applicationTrend ? `${applicationTrend.currentPeriod} submitted in the last 30 days` : 'Live count from admission records'}
+                  </p>
+                </article>
 
-                {/* Metric 2: Pending Verifications */}
-                <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-6 shadow-sm relative overflow-hidden flex items-center justify-between">
-                  <div>
-                    <div className="flex items-center gap-2.5 mb-2">
-                      <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center font-bold">
-                        <Clock className="w-5 h-5" />
+                <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300"><Clock className="h-5 w-5" /></span>
+                      <div>
+                        <h2 className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Pending Verifications</h2>
+                        <p className="mt-1 text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">{pendingAdmissionsCount.toLocaleString()}</p>
                       </div>
-                      <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Pending Verifications</span>
                     </div>
-                    <div className="text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight mt-1">
-                      {pendingAdmissionsCount.toLocaleString()}
-                    </div>
-                    <div className="text-xs font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1 mt-2">
-                      <AlertTriangle className="w-3.5 h-3.5" />
-                      <span>Requires admin action</span>
-                    </div>
+                    <span className="rounded-full bg-amber-50 px-2 py-1 text-[10px] font-bold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+                      {pendingAdmissionsCount ? 'Needs review' : 'Up to date'}
+                    </span>
                   </div>
-                  <Clock className="w-24 h-24 text-amber-500/5 dark:text-amber-500/10 absolute -right-4 -bottom-4 pointer-events-none" />
-                </div>
+                  <p className="mt-4 text-xs text-slate-500 dark:text-slate-400">Applications awaiting an admission decision</p>
+                </article>
 
-                {/* Metric 3: Fee Collected */}
-                <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-6 shadow-sm relative overflow-hidden flex items-center justify-between">
-                  <div>
-                    <div className="flex items-center gap-2.5 mb-2">
-                      <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold">
-                        <Wallet className="w-5 h-5" />
+                <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"><Wallet className="h-5 w-5" /></span>
+                      <div>
+                        <h2 className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Fee Collected &amp; Verified</h2>
+                        <p className="mt-1 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">{formatDashboardAmount(feeCollectedTotal)}</p>
                       </div>
-                      <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Fee Collected</span>
                     </div>
-                    <div className="text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight mt-1">
-                      {feeCollectedTotal > 0
-                        ? `Rs ${feeCollectedTotal.toLocaleString()}`
-                        : verifiedPaymentsCount > 0
-                          ? `${verifiedPaymentsCount} verified`
-                          : 'Rs 0'}
-                    </div>
-                    <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 mt-2">
-                      <span>{verifiedPaymentsCount.toLocaleString()} payment{verifiedPaymentsCount !== 1 ? 's' : ''} verified</span>
-                    </div>
+                    <span className="rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
+                      {verifiedPaymentsCount.toLocaleString()} verified
+                    </span>
                   </div>
-                  <Wallet className="w-24 h-24 text-emerald-500/5 dark:text-emerald-500/10 absolute -right-4 -bottom-4 pointer-events-none" />
-                </div>
+                  <p className="mt-4 text-xs text-slate-500 dark:text-slate-400">Verified receipts from Fee Records</p>
+                </article>
 
+                <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300"><UserCheck className="h-5 w-5" /></span>
+                      <div>
+                        <h2 className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Faculty Members</h2>
+                        <p className="mt-1 text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">{facultyMembers.length.toLocaleString()}</p>
+                      </div>
+                    </div>
+                    <span className="rounded-full bg-sky-50 px-2 py-1 text-[10px] font-bold text-sky-800 dark:bg-sky-950/50 dark:text-sky-300">Current profiles</span>
+                  </div>
+                  <p className="mt-4 text-xs text-slate-500 dark:text-slate-400">Profiles managed in Faculty Management</p>
+                </article>
               </div>
+
+              {activeTab === 'dashboard' && (
+                <div className="space-y-6">
+                  <section className="grid gap-6 xl:grid-cols-2">
+                    <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+                      <div className="mb-4 flex items-start justify-between gap-3">
+                        <div>
+                          <h2 className="font-bold text-slate-900 dark:text-white">Admission Applications Trend</h2>
+                          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Live application counts grouped by program</p>
+                        </div>
+                        <span className="rounded-xl bg-teal-50 p-2 text-teal-700 dark:bg-teal-950/50 dark:text-teal-300"><BarChart3 className="h-5 w-5" /></span>
+                      </div>
+                      <AdmissionsProgramLineChart data={admissionApplicationsByProgram} />
+                    </article>
+
+                    <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+                      <div className="mb-4 flex items-start justify-between gap-3">
+                        <div>
+                          <h2 className="font-bold text-slate-900 dark:text-white">Fee Status by Program</h2>
+                          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Recorded amounts split by verification status</p>
+                        </div>
+                        <span className="rounded-xl bg-emerald-50 p-2 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"><CircleDollarSign className="h-5 w-5" /></span>
+                      </div>
+                      {feeStatusByProgram.length === 0 ? (
+                        <p className="py-12 text-center text-sm text-slate-500">No fee records with amounts are available yet.</p>
+                      ) : (
+                        <>
+                          <div className="mb-4 flex flex-wrap gap-4 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                            <span className="inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-emerald-600" />Collected</span>
+                            <span className="inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-amber-400" />Pending</span>
+                          </div>
+                          <div className="space-y-4">
+                            {feeStatusByProgram.map((item) => {
+                              const maxAmount = Math.max(...feeStatusByProgram.map((entry) => entry.collected + entry.pending), 1);
+                              return (
+                                <div key={item.program}>
+                                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                    <span className="font-semibold text-slate-700 dark:text-slate-200">{item.program}</span>
+                                    <span className="text-slate-500 dark:text-slate-400">Collected {formatDashboardAmount(item.collected)} · Pending {formatDashboardAmount(item.pending)}</span>
+                                  </div>
+                                  <div className="flex h-3 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800" role="img" aria-label={`${item.program}: ${formatDashboardAmount(item.collected)} collected, ${formatDashboardAmount(item.pending)} pending`}>
+                                    <span className="h-full bg-emerald-600" style={{ width: `${(item.collected / maxAmount) * 100}%` }} />
+                                    <span className="h-full bg-amber-400" style={{ width: `${(item.pending / maxAmount) * 100}%` }} />
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
+                    </article>
+                  </section>
+
+                  <section className="grid gap-6 xl:grid-cols-2">
+                    <article className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 xl:col-span-2">
+                      <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800 sm:px-6">
+                        <div>
+                          <h2 className="font-bold text-slate-900 dark:text-white">Recent Applications</h2>
+                          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Latest records from the admission register</p>
+                        </div>
+                        <button type="button" onClick={() => handleTabSelect('admissions')} className="text-xs font-bold text-teal-700 hover:underline dark:text-teal-300">Open admissions</button>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[640px] text-left text-xs">
+                          <thead className="bg-slate-50 text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:bg-slate-800 dark:text-slate-300">
+                            <tr>
+                              <th className="px-5 py-3">Applicant</th>
+                              <th className="px-5 py-3">Program</th>
+                              <th className="px-5 py-3">Applied</th>
+                              <th className="px-5 py-3">Status</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                            {recentAdmissions.length === 0 ? (
+                              <tr><td colSpan={4} className="px-5 py-10 text-center text-sm text-slate-500">No admission applications have been submitted.</td></tr>
+                            ) : recentAdmissions.map((admission) => (
+                              <tr key={admission.regId} className="text-slate-700 dark:text-slate-200">
+                                <td className="px-5 py-3">
+                                  <p className="font-bold text-slate-900 dark:text-white">{admission.fullName || 'Name not recorded'}</p>
+                                  <p className="mt-0.5 text-[10px] text-slate-500">{admission.regId}</p>
+                                </td>
+                                <td className="px-5 py-3">{admission.program || 'Program not specified'}</td>
+                                <td className="px-5 py-3">{formatDashboardDate(getAdmissionDate(admission))}</td>
+                                <td className="px-5 py-3">
+                                  <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${admission.feeVerified === true ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'}`}>
+                                    {admission.feeVerified === true ? 'Verified' : 'Pending'}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </article>
+
+                    <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+                      <div className="mb-5">
+                        <h2 className="font-bold text-slate-900 dark:text-white">Program Enrollment Breakdown</h2>
+                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Applications grouped from submitted program choices</p>
+                      </div>
+                      <ProgramEnrollmentDonut data={admissionApplicationsByProgram} total={admissions.length} />
+                    </article>
+
+                    <article className="rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                      <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+                        <div>
+                          <h2 className="font-bold text-slate-900 dark:text-white">Recent Notices &amp; Circulars</h2>
+                          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Published examination documents</p>
+                        </div>
+                        <button type="button" onClick={() => handleTabSelect('examination_circulars')} className="text-xs font-bold text-teal-700 hover:underline dark:text-teal-300">Manage</button>
+                      </div>
+                      {recentCirculars.length === 0 ? (
+                        <p className="px-5 py-10 text-center text-sm text-slate-500">No examination circulars have been published.</p>
+                      ) : (
+                        <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {recentCirculars.map((circular) => (
+                            <li key={circular.id} className="flex items-start gap-3 px-5 py-4">
+                              <span className="mt-0.5 rounded-lg bg-sky-50 p-2 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300"><FileText className="h-4 w-4" /></span>
+                              <div className="min-w-0 flex-1">
+                                <p className="break-words text-sm font-semibold text-slate-800 dark:text-slate-100">{circular.title || circular.filename || 'Untitled circular'}</p>
+                                <p className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-500"><CalendarDays className="h-3 w-3" />Published {formatDashboardDate(getCircularDate(circular))}</p>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </article>
+                  </section>
+                </div>
+              )}
+
               {activeTab === 'admissions' && (
               <>
               <section className="mb-5 rounded-2xl border border-teal-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">

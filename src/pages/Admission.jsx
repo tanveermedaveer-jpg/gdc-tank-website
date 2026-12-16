@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { ClipboardList, ShieldCheck, CheckCircle2, DollarSign, FileText, Trophy } from 'lucide-react';
+import { ClipboardList, ShieldCheck, CheckCircle2, DollarSign, FileText } from 'lucide-react';
 import campusImg from '../assets/campus.png';
 import { useLanguage } from '../context/LanguageContext';
 
@@ -190,28 +190,6 @@ export default function Admission() {
               </div>
 
             </div>
-
-            <section className="rounded-3xl border border-teal-100 bg-gradient-to-br from-teal-50 to-white p-6 shadow-sm dark:border-slate-800 dark:from-slate-900 dark:to-slate-950 sm:p-8">
-              <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-start gap-4">
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
-                    <Trophy className="h-6 w-6" />
-                  </div>
-                  <div>
-                    <h2 className="font-serif text-xl font-extrabold text-slate-900 dark:text-white">
-                      {isUrdu ? '2026-27 کی شائع شدہ میرٹ لسٹیں' : 'Session 2026-27 Merit Lists'}
-                    </h2>
-                    <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-600 dark:text-slate-400">
-                      {isUrdu ? 'پروگرام اور میرٹ راؤنڈ کے لحاظ سے سرکاری لسٹیں تلاش کریں۔' : 'Browse official program, quota, and round-wise lists, or search for a student by name, application ID, or roll number.'}
-                    </p>
-                  </div>
-                </div>
-                <Link to="/merit-list" className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-3 text-sm font-bold text-white hover:bg-teal-800">
-                  {isUrdu ? 'میرٹ لسٹ دیکھیں' : 'View Merit Lists'}
-                  <FileText className="h-4 w-4" />
-                </Link>
-              </div>
-            </section>
 
           </div>
         </section>

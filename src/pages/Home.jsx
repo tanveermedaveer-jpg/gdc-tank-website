@@ -7,15 +7,56 @@ import ScrollReveal from '../components/ScrollReveal';
 import { useLanguage } from '../context/LanguageContext';
 import AnimatedCounter from '../components/AnimatedCounter';
 import { COLLEGE_PHONE, resolveCollegePhone } from '../lib/contactDetails';
-import { subscribeHomeContent, subscribeLocalData } from '../lib/adminApi';
+import { getLocalFileUrl, subscribeHomeContent, subscribeLocalData } from '../lib/adminApi';
 import { DEFAULT_HOME_CONTENT } from '../lib/siteContentDefaults';
 
 const DEFAULT_PRINCIPAL_MESSAGE = 'It is a matter of great pride and privilege to welcome you to Captain Ashfaq Shaheed Degree College, Tank. This college stands as a beacon of learning in South KP, committed to delivering high-quality intermediate and undergraduate education to our youth.\n\nOur primary goal is to nurture academic curiosity, foster critical thinking, and build a strong sense of responsibility. Naming our college in honor of the martyred military officer, Captain Ashfaq Shaheed, reminds us daily of the virtues of discipline, sacrifice, and duty to our homeland.\n\nWe are proud of our qualified faculty, well-equipped science and computer labs, and a spacious green campus that supports learning. I invite you to join us and become part of a legacy that strives for excellence in every field of life.';
+
+const FALLBACK_ANNOUNCEMENTS = [
+  {
+    id: 'examination-updates',
+    title: 'New examination circulars and date sheets will appear here.',
+    description: 'Visit Examinations & Rules for college policies and published documents.',
+    category: 'Examinations',
+    href: '/examination'
+  },
+  {
+    id: 'admission-guidance',
+    title: 'Explore admission programs and application guidance.',
+    description: 'Review eligibility, application steps, and helpdesk information.',
+    category: 'Admissions',
+    href: '/admission'
+  }
+];
+
+const parseAnnouncementDate = (value) => {
+  if (!value) return null;
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(value))
+    ? new Date(`${value}T00:00:00`)
+    : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+
+const getAnnouncementDateValue = (announcement) =>
+  announcement.publish_date || announcement.published_at || announcement.publishedAt ||
+  announcement.date || announcement.created_at || announcement.createdAt || '';
+
+const formatAnnouncementDate = (value, language) => {
+  const date = parseAnnouncementDate(value);
+  return date
+    ? date.toLocaleDateString(language === 'ur' ? 'ur-PK' : 'en-PK', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric'
+    })
+    : (language === 'ur' ? 'تازہ اپ ڈیٹ' : 'Updates');
+};
 
 export default function Home() {
   const { t } = useLanguage();
 
   const [homeContent, setHomeContent] = useState(DEFAULT_HOME_CONTENT);
+  const [publishedCirculars, setPublishedCirculars] = useState([]);
   const [principalName, setPrincipalName] = useState('Prof. Shabir Ahmad');
   const [principalImage, setPrincipalImage] = useState(principalImg);
   const [principalMessage, setPrincipalMessage] = useState(DEFAULT_PRINCIPAL_MESSAGE);
@@ -62,6 +103,64 @@ export default function Home() {
       setAdmissionPhone(resolveCollegePhone(settings.phone));
     }, (error) => console.error('Unable to load local principal and college settings:', error));
   }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+    let latestUpdate = 0;
+    const unsubscribe = subscribeLocalData('circulars', async (items) => {
+      const updateId = ++latestUpdate;
+      try {
+        const resolvedCirculars = await Promise.all(items.map(async (circular) => {
+          let fileUrl = circular.public_url || circular.file_url || circular.url || '';
+          if (!fileUrl) {
+            try {
+              fileUrl = await getLocalFileUrl(circular.storage_path || circular);
+            } catch (error) {
+              console.error(`Unable to open the published circular "${circular.title || circular.id}":`, error);
+            }
+          }
+          return { ...circular, fileUrl };
+        }));
+        if (isMounted && updateId === latestUpdate) {
+          setPublishedCirculars(resolvedCirculars);
+        }
+      } catch (error) {
+        console.error('Unable to load published examination circulars for the homepage:', error);
+        if (isMounted && updateId === latestUpdate) setPublishedCirculars([]);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      unsubscribe();
+    };
+  }, []);
+
+  const circularAnnouncements = publishedCirculars.map((circular, index) => ({
+    id: circular.id || `circular-${index}`,
+    title: circular.title || circular.filename || circular.file_name || 'Examination circular',
+    description: 'Open the published PDF or view it under Circular Downloads.',
+    category: circular.category || 'Circular',
+    date: getAnnouncementDateValue(circular),
+    fileUrl: circular.fileUrl,
+    href: '/examination'
+  }));
+  const homepageAnnouncements = homeContent.notices.map((notice, index) => ({
+    ...notice,
+    id: notice.id ?? `homepage-notice-${index}`,
+    title: notice.title || notice.subject || 'College announcement',
+    description: notice.description || notice.content || '',
+    category: notice.category || 'Announcement',
+    date: getAnnouncementDateValue(notice),
+    href: notice.id ? `/announcement/${notice.id}` : '/examination'
+  }));
+  const latestAnnouncements = [...circularAnnouncements, ...homepageAnnouncements]
+    .sort((a, b) => (parseAnnouncementDate(getAnnouncementDateValue(b))?.getTime() || 0) -
+      (parseAnnouncementDate(getAnnouncementDateValue(a))?.getTime() || 0))
+    .slice(0, 4);
+  const announcementsToDisplay = latestAnnouncements.length > 0
+    ? latestAnnouncements
+    : FALLBACK_ANNOUNCEMENTS;
 
   const stats = [
     { icon: <Users className="w-8 h-8 text-teal-500" />, count: homeContent.stats[0].value, label: homeContent.stats[0].label === 'Active Students' ? t('activeStudents') : homeContent.stats[0].label },
@@ -205,26 +304,57 @@ export default function Home() {
                     </span>
                   </div>
                   <div className="mt-6 space-y-5">
-                    {homeContent.notices.map((notice) => (
-                      <Link key={notice.id} to={`/announcement/${notice.id}`} onClick={() => window.scrollTo(0, 0)} className="flex gap-4 group cursor-pointer border-b border-slate-50 dark:border-slate-800/60 pb-4 last:border-0 last:pb-0 block">
-                        <div className="flex-shrink-0 bg-slate-100 dark:bg-slate-800 group-hover:bg-teal-50 dark:group-hover:bg-slate-700 text-slate-600 dark:text-slate-400 group-hover:text-teal-700 dark:group-hover:text-teal-350 w-24 h-16 rounded-xl flex flex-col items-center justify-center transition-colors">
-                          <Calendar className="w-4 h-4 mb-1" />
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-center">
-                            {notice.date ? new Date(notice.date.includes('T') ? notice.date : `${notice.date}T00:00:00`).toLocaleDateString(t('home') === 'ہوم' ? 'ur' : 'en', { month: 'short', day: 'numeric' }) : 'Recent'}
-                          </span>
-                        </div>
-                        <div className="flex-grow pt-1">
-                          <h4 className="text-sm sm:text-base font-bold text-slate-800 dark:text-slate-200 group-hover:text-teal-700 dark:group-hover:text-teal-400 transition-colors leading-snug">
-                            {notice.title}
-                          </h4>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{t('noticeClickHint')}</p>
-                        </div>
-                      </Link>
-                    ))}
+                    {announcementsToDisplay.map((announcement, index) => {
+                      const cardContent = (
+                        <>
+                          <div className="flex-shrink-0 bg-slate-100 dark:bg-slate-800 group-hover:bg-teal-50 dark:group-hover:bg-slate-700 text-slate-600 dark:text-slate-400 group-hover:text-teal-700 dark:group-hover:text-teal-300 w-24 h-16 rounded-xl flex flex-col items-center justify-center transition-colors">
+                            <Calendar className="w-4 h-4 mb-1" />
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-center">
+                              {formatAnnouncementDate(announcement.date, t('home') === 'ہوم' ? 'ur' : 'en')}
+                            </span>
+                          </div>
+                          <div className="min-w-0 flex-grow pt-1">
+                            <span className="mb-1.5 inline-flex max-w-full rounded-full bg-teal-50 dark:bg-slate-800 px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-teal-800 dark:text-teal-300">
+                              {announcement.category}
+                            </span>
+                            <h4 className="text-sm sm:text-base font-bold text-slate-800 dark:text-slate-200 group-hover:text-teal-700 dark:group-hover:text-teal-400 transition-colors leading-snug">
+                              {announcement.title}
+                            </h4>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                              {announcement.description || t('noticeClickHint')}
+                            </p>
+                          </div>
+                        </>
+                      );
+                      const cardClassName = 'flex gap-4 group cursor-pointer border-b border-slate-50 dark:border-slate-800/60 pb-4 last:border-0 last:pb-0 block';
+                      const key = announcement.id ?? `announcement-${index}`;
+
+                      return announcement.fileUrl ? (
+                        <a
+                          key={key}
+                          href={announcement.fileUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`Open published circular: ${announcement.title}`}
+                          className={cardClassName}
+                        >
+                          {cardContent}
+                        </a>
+                      ) : (
+                        <Link
+                          key={key}
+                          to={announcement.href || '/examination'}
+                          onClick={() => window.scrollTo(0, 0)}
+                          className={cardClassName}
+                        >
+                          {cardContent}
+                        </Link>
+                      );
+                    })}
                   </div>
                 </div>
                 <div className="pt-6 border-t border-slate-100 dark:border-slate-800 mt-6 text-right">
-                  <Link to="/all-announcements" onClick={() => window.scrollTo(0, 0)} className="text-teal-700 dark:text-teal-400 hover:text-teal-800 dark:hover:text-teal-300 font-bold text-sm inline-flex items-center group">
+                  <Link to="/examination" onClick={() => window.scrollTo(0, 0)} className="text-teal-700 dark:text-teal-400 hover:text-teal-800 dark:hover:text-teal-300 font-bold text-sm inline-flex items-center group">
                     {t('viewAllAnnouncements')}
                     <ArrowRight className="w-4 h-4 ml-1 transform group-hover:translate-x-1 transition-transform" />
                   </Link>

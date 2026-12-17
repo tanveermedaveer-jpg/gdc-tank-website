@@ -6,11 +6,12 @@ import {
   GraduationCap, CheckCircle, XCircle, Plus, Trash2, AlertTriangle, ClipboardList, FileUp,
   Moon, Sun, UserCheck, RefreshCw, Edit3,
   Upload, Megaphone, ExternalLink, TrendingUp, TrendingDown, Minus, CalendarDays,
-  BarChart3, CircleDollarSign
+  BarChart3, CircleDollarSign, Bot
 } from 'lucide-react';
 
 import principalImg from '../assets/principal.jpg';
 import NoticeBoardAdmin from '../components/NoticeBoardAdmin';
+import CollegeDostGovernancePanel from '../components/CollegeDostGovernancePanel';
 import {
   MAX_CIRCULAR_SIZE_BYTES,
   adminFileRequest,
@@ -265,6 +266,12 @@ const ADMIN_PAGE_META = {
     title: 'Entry Notice Board & Ticker',
     subtitle: 'Update the entry-screen notice, applicant instructions, and announcements.',
     icon: Megaphone
+  },
+  ai_governance: {
+    eyebrow: 'AI Governance',
+    title: 'College Dost AI Governance (Agent 1)',
+    subtitle: 'Audit portal knowledge, review multilingual drafts, enforce RBAC, and inspect sanitized audit logs.',
+    icon: Bot
   },
   settings: {
     eyebrow: 'Configuration',
@@ -1279,6 +1286,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
       onClick: () => document.getElementById('notice-board-publish-form')?.requestSubmit()
     },
     settings: { label: 'Save Settings', icon: Check, onClick: () => settingsFormRef.current?.requestSubmit() },
+    ai_governance: { label: 'Help & Support', icon: HelpCircle, onClick: () => handleTabSelect('help') },
     help: { label: 'Dashboard', icon: LayoutGrid, onClick: () => handleTabSelect('dashboard') }
   };
   const headerAction = headerActions[activeTab] || headerActions.dashboard;
@@ -1491,6 +1499,13 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
             >
               <Settings className="w-5 h-5 text-slate-400" />
               <span>Settings</span>
+            </button>
+            <button
+              onClick={() => handleTabSelect('ai_governance')}
+              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-left ${activeTab === 'ai_governance' ? 'bg-[#13485b] text-white font-semibold shadow-md' : 'text-slate-300 hover:bg-[#0a3345] hover:text-white'}`}
+            >
+              <Bot className="w-5 h-5 text-teal-400" />
+              <span>AI Governance (College Dost)</span>
             </button>
           </nav>
         </div>
@@ -3177,6 +3192,15 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
               </form>
 
             </div>
+          )}
+
+          {/* ---------------- AI GOVERNANCE TAB ---------------- */}
+          {activeTab === 'ai_governance' && (
+            <CollegeDostGovernancePanel
+              adminUsername="Prof. Shabir Ahmad"
+              circulars={circulars}
+              settings={{ phone: collegePhone, address: collegeAddress }}
+            />
           )}
 
           {/* ---------------- HELP & SUPPORT TAB ---------------- */}

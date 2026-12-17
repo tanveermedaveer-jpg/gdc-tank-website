@@ -5,6 +5,7 @@ import Footer from './components/Footer';
 import ScrollToTop from './components/ScrollToTop';
 import { LanguageProvider } from './context/LanguageContext';
 import NewsTicker from './components/NewsTicker';
+import CollegeDostWidget from './components/CollegeDostWidget';
 
 import ProtectedRoute from './components/ProtectedRoute';
 
@@ -102,6 +103,8 @@ function AppContent() {
           <Route path="*" element={<Home />} />
         </Routes>
       </main>
+
+      {!isAdminRoute && <CollegeDostWidget />}
 
       {/* Global Footer - Har page par aayega */}
       {!isAdminRoute && <Footer compact={isNoticeBoard} />}

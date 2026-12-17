@@ -1,0 +1,574 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  ClipboardCheck,
+  FileText,
+  Pencil,
+  RefreshCw,
+  ShieldCheck,
+  X
+} from 'lucide-react';
+import { subscribeHomeContent } from '../lib/adminApi';
+import { DEFAULT_HOME_CONTENT } from '../lib/siteContentDefaults';
+import {
+  approveKnowledgeDraft,
+  createKnowledgeDraftFromFinding,
+  getCollegeKnowledgeStore,
+  rejectKnowledgeDraft,
+  reviewCollegeContent,
+  saveKnowledgeDraft,
+  subscribeCollegeKnowledgeStore
+} from '../lib/collegeDostGovernance';
+import { COLLEGE_KNOWLEDGE_STORE, KNOWLEDGE_CATEGORIES } from '../lib/collegeKnowledge';
+import { getCollegeDostRoleLabel } from '../lib/collegeDostRoles';
+import {
+  approveGoogleDraft,
+  createGoogleDraft,
+  getGoogleAdminStore,
+  isGoogleBackendConfigured,
+  rejectGoogleDraft,
+  saveGoogleDraft
+} from '../services/googleBackendClient';
+
+const fieldClass = 'w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white';
+const labelClass = 'mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300';
+const OPEN_DRAFT_STATUSES = new Set(['draft', 'pending_review', 'needs_revision']);
+const REMOTE_BACKEND_ENABLED = isGoogleBackendConfigured();
+
+function emptyGovernanceStore() {
+  return {
+    schemaVersion: COLLEGE_KNOWLEDGE_STORE.schemaVersion,
+    approvedKnowledge: [],
+    pendingDrafts: [],
+    auditLog: []
+  };
+}
+
+const findingLabels = {
+  missing_required_field: 'Knowledge entry is incomplete',
+  missing_approval: 'Human approval metadata is missing',
+  missing_source: 'An authoritative source is missing',
+  invalid_source: 'Source reference is unsafe or incomplete',
+  invalid_source_date: 'Source review date is missing or invalid',
+  future_source_date: 'Source review date is in the future',
+  stale_source: 'Source has not been re-checked recently',
+  invalid_validity_date: 'Knowledge validity date is invalid',
+  expired_knowledge: 'Knowledge validity period has expired',
+  potential_conflict: 'Knowledge entries may conflict',
+  missing_category_knowledge: 'No approved guide record for this public category',
+  incomplete_public_content: 'Public notice is missing a required field',
+  expired_public_date: 'Public content contains a past date',
+  unverified_public_date: 'Public date has no verified source metadata',
+  ambiguous_public_date: 'Public date has no year and cannot be checked',
+  sensitive_content_skipped: 'A field was excluded from analysis for safety'
+};
+
+function createDraftForm(draft) {
+  const entry = draft.proposedEntry || {};
+  const source = entry.sources?.[0] || draft.sources?.[0] || {};
+  return {
+    category: entry.category || 'institution',
+    title: entry.title || '',
+    keywords: (entry.keywords || []).join(', '),
+    contentEn: entry.content?.en || '',
+    contentUr: entry.content?.ur || '',
+    contentPs: entry.content?.ps || '',
+    sourceId: source.id || `source-${draft.id}`,
+    sourceKind: source.kind || 'human_confirmation',
+    sourceTitle: source.title || '',
+    sourceLocator: source.locator || '',
+    sourceCheckedAt: source.checkedAt?.slice(0, 10) || '',
+    validFrom: entry.validity?.validFrom?.slice(0, 10) || '',
+    validUntil: entry.validity?.validUntil?.slice(0, 10) || ''
+  };
+}
+
+function GovernanceDraftEditor({ draft, onSave, onCancel, busy }) {
+  const [form, setForm] = useState(() => createDraftForm(draft));
+  const update = (field, value) => setForm((current) => ({ ...current, [field]: value }));
+
+  return (
+    <form
+      className="mt-4 space-y-4 rounded-xl border border-teal-200 bg-teal-50/60 p-4 dark:border-teal-900 dark:bg-teal-950/20"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSave(draft.id, form);
+      }}
+    >
+      <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+        Enter only human-verified details and an authoritative source. Do not enter credentials, personal contact data, or examination results. Saving this form creates a review draft; it does not publish a page.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label>
+          <span className={labelClass}>Category</span>
+          <select className={fieldClass} value={form.category} onChange={(event) => update('category', event.target.value)}>
+            {KNOWLEDGE_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}
+          </select>
+        </label>
+        <label>
+          <span className={labelClass}>Title</span>
+          <input className={fieldClass} maxLength={180} value={form.title} onChange={(event) => update('title', event.target.value)} />
+        </label>
+      </div>
+      <label className="block">
+        <span className={labelClass}>Search keywords (comma-separated)</span>
+        <input className={fieldClass} maxLength={500} value={form.keywords} onChange={(event) => update('keywords', event.target.value)} />
+      </label>
+      <div className="grid gap-3 lg:grid-cols-3">
+        <label>
+          <span className={labelClass}>Verified English content</span>
+          <textarea className={`${fieldClass} min-h-28 resize-y`} maxLength={2000} value={form.contentEn} onChange={(event) => update('contentEn', event.target.value)} />
+        </label>
+        <label>
+          <span className={labelClass}>Verified Urdu content</span>
+          <textarea className={`${fieldClass} min-h-28 resize-y`} maxLength={2000} value={form.contentUr} onChange={(event) => update('contentUr', event.target.value)} />
+        </label>
+        <label>
+          <span className={labelClass}>Verified Pashto content</span>
+          <textarea className={`${fieldClass} min-h-28 resize-y`} maxLength={2000} value={form.contentPs} onChange={(event) => update('contentPs', event.target.value)} />
+        </label>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <label>
+          <span className={labelClass}>Source type</span>
+          <select className={fieldClass} value={form.sourceKind} onChange={(event) => update('sourceKind', event.target.value)}>
+            <option value="human_confirmation">Human confirmation</option>
+            <option value="college_page">College page</option>
+            <option value="official_document">Official document</option>
+            <option value="official_notice">Official notice</option>
+            <option value="project_implementation">Project implementation (cannot approve institutional facts)</option>
+          </select>
+        </label>
+        <label>
+          <span className={labelClass}>Source title</span>
+          <input className={fieldClass} maxLength={180} value={form.sourceTitle} onChange={(event) => update('sourceTitle', event.target.value)} />
+        </label>
+        <label>
+          <span className={labelClass}>Source path or HTTPS URL</span>
+          <input className={fieldClass} maxLength={500} value={form.sourceLocator} onChange={(event) => update('sourceLocator', event.target.value)} />
+        </label>
+        <label>
+          <span className={labelClass}>Date source was checked</span>
+          <input className={fieldClass} type="date" value={form.sourceCheckedAt} onChange={(event) => update('sourceCheckedAt', event.target.value)} />
+        </label>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label>
+          <span className={labelClass}>Valid from (optional)</span>
+          <input className={fieldClass} type="date" value={form.validFrom} onChange={(event) => update('validFrom', event.target.value)} />
+        </label>
+        <label>
+          <span className={labelClass}>Valid until (optional; do not guess)</span>
+          <input className={fieldClass} type="date" value={form.validUntil} onChange={(event) => update('validUntil', event.target.value)} />
+        </label>
+      </div>
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" onClick={onCancel} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200">
+          Cancel
+        </button>
+        <button type="submit" disabled={busy} className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
+          <Check size={14} /> Save for human review
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export default function CollegeDostGovernancePanel() {
+  const [store, setStore] = useState(() => (
+    REMOTE_BACKEND_ENABLED
+      ? emptyGovernanceStore()
+      : {
+        schemaVersion: COLLEGE_KNOWLEDGE_STORE.schemaVersion,
+        approvedKnowledge: [...COLLEGE_KNOWLEDGE_STORE.approvedKnowledge],
+        pendingDrafts: [],
+        auditLog: []
+      }
+  ));
+  const [publicContent, setPublicContent] = useState(DEFAULT_HOME_CONTENT);
+  const [findings, setFindings] = useState([]);
+  const [lastReviewedAt, setLastReviewedAt] = useState('');
+  const [editingDraftId, setEditingDraftId] = useState(null);
+  const [busyId, setBusyId] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [adminToken, setAdminToken] = useState('');
+  const [activeAdminToken, setActiveAdminToken] = useState('');
+
+  const handleStoreError = useCallback((storeError) => {
+    console.error('Unable to load College Dost governance data:', storeError);
+    setError(storeError.message || 'Governance data could not be loaded.');
+  }, []);
+
+  useEffect(() => {
+    if (!REMOTE_BACKEND_ENABLED) return subscribeCollegeKnowledgeStore(setStore, handleStoreError);
+    if (!activeAdminToken) {
+      setStore(emptyGovernanceStore());
+      setFindings([]);
+      setError('');
+      setNotice('');
+      return undefined;
+    }
+
+    let active = true;
+    getGoogleAdminStore(activeAdminToken)
+      .then((currentStore) => {
+        if (active) setStore(currentStore);
+      })
+      .catch(handleStoreError);
+    return () => {
+      active = false;
+    };
+  }, [activeAdminToken, handleStoreError]);
+  useEffect(() => subscribeHomeContent(setPublicContent), []);
+
+  const runReview = useCallback(async () => {
+    if (REMOTE_BACKEND_ENABLED && !activeAdminToken) {
+      setFindings([]);
+      setNotice('Enter the Google backend admin token to load and review remote knowledge.');
+      return;
+    }
+    try {
+      const currentStore = REMOTE_BACKEND_ENABLED
+        ? await getGoogleAdminStore(activeAdminToken)
+        : getCollegeKnowledgeStore();
+      setStore(currentStore);
+      setFindings(reviewCollegeContent({
+        approvedKnowledge: currentStore.approvedKnowledge,
+        publicContent
+      }));
+      setLastReviewedAt(new Date().toLocaleString());
+      setError('');
+      setNotice('Read-only review complete. No public page content was changed.');
+    } catch (reviewError) {
+      console.error('College Dost content review failed:', reviewError);
+      setError(reviewError.message || 'Content review could not be completed.');
+    }
+  }, [activeAdminToken, publicContent]);
+
+  useEffect(() => {
+    const handleReviewRequest = () => { void runReview(); };
+    window.addEventListener('casdct_governance_review_request', handleReviewRequest);
+    runReview();
+    return () => window.removeEventListener('casdct_governance_review_request', handleReviewRequest);
+  }, [runReview]);
+
+  const handleCreateDraft = async (finding) => {
+    setBusyId(finding.id);
+    setError('');
+    setNotice('');
+    try {
+      const updatedStore = REMOTE_BACKEND_ENABLED
+        ? await createGoogleDraft(finding, activeAdminToken)
+        : await createKnowledgeDraftFromFinding(finding);
+      setStore(updatedStore);
+      setNotice('A blank draft was created. Add human-verified details and source evidence before approval.');
+    } catch (createError) {
+      console.error('Unable to create College Dost knowledge draft:', createError);
+      setError(createError.message || 'Draft could not be created.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleSaveDraft = async (draftId, form) => {
+    setBusyId(draftId);
+    setError('');
+    setNotice('');
+    try {
+      const updatedStore = REMOTE_BACKEND_ENABLED
+        ? await saveGoogleDraft(draftId, form, activeAdminToken)
+        : await saveKnowledgeDraft(draftId, form);
+      setStore(updatedStore);
+      setEditingDraftId(null);
+      setNotice('Draft saved for a separate human approval decision.');
+    } catch (saveError) {
+      console.error('Unable to save College Dost knowledge draft:', saveError);
+      setError(saveError.message || 'Draft could not be saved.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleApprove = async (draftId) => {
+    setBusyId(draftId);
+    setError('');
+    setNotice('');
+    try {
+      const updatedStore = REMOTE_BACKEND_ENABLED
+        ? await approveGoogleDraft(draftId, activeAdminToken)
+        : await approveKnowledgeDraft(draftId);
+      setStore(updatedStore);
+      setNotice('Human-approved knowledge was added to the guide knowledge base. No live page was published.');
+    } catch (approveError) {
+      console.error('Unable to approve College Dost knowledge draft:', approveError);
+      setError(approveError.message || 'Draft could not be approved.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleReject = async (draftId) => {
+    setBusyId(draftId);
+    setError('');
+    setNotice('');
+    try {
+      const updatedStore = REMOTE_BACKEND_ENABLED
+        ? await rejectGoogleDraft(draftId, activeAdminToken)
+        : await rejectKnowledgeDraft(draftId);
+      setStore(updatedStore);
+      setEditingDraftId(null);
+      setNotice('Draft rejected. Approved knowledge and public pages were not changed.');
+    } catch (rejectError) {
+      console.error('Unable to reject College Dost knowledge draft:', rejectError);
+      setError(rejectError.message || 'Draft could not be rejected.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const activeDrafts = store.pendingDrafts.filter((draft) => OPEN_DRAFT_STATUSES.has(draft.status));
+  const remoteNeedsToken = REMOTE_BACKEND_ENABLED && !activeAdminToken;
+  const canEditDrafts = !REMOTE_BACKEND_ENABLED || store.currentActor?.permissions?.canEditDrafts === true;
+  const canReviewDrafts = !REMOTE_BACKEND_ENABLED || store.currentActor?.permissions?.canReviewDrafts === true;
+
+  return (
+    <div className="space-y-5">
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700 dark:bg-teal-950/50 dark:text-teal-300">
+              <ShieldCheck className="h-5 w-5" />
+            </span>
+            <div>
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">AI Governance</h2>
+              <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                Reviews approved knowledge, public route coverage, static announcement title/date metadata, and allow-listed homepage notice fields. Findings are recommendations, not new facts. Drafts never publish live pages and require verified source details plus a separate admin approval.
+              </p>
+            </div>
+          </div>
+          <button
+            id="governance-run-review"
+            type="button"
+            onClick={runReview}
+            disabled={remoteNeedsToken}
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-teal-800"
+          >
+            <RefreshCw size={15} /> Review content
+          </button>
+        </div>
+        {REMOTE_BACKEND_ENABLED ? (
+          <div className="mt-4 space-y-3 rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs leading-relaxed text-sky-950 dark:border-sky-900 dark:bg-sky-950/30 dark:text-sky-100">
+            <form
+              className="flex flex-col gap-2 sm:flex-row sm:items-end"
+              onSubmit={(event) => {
+                event.preventDefault();
+                setError('');
+                setActiveAdminToken(adminToken.trim());
+              }}
+            >
+              <label className="block flex-1 font-semibold">
+                Google backend personal governance token
+                <input
+                  autoComplete="new-password"
+                  className={`${fieldClass} mt-1`}
+                  maxLength={256}
+                  onChange={(event) => {
+                    setAdminToken(event.target.value);
+                    setActiveAdminToken('');
+                  }}
+                  type="password"
+                  value={adminToken}
+                />
+              </label>
+              <button
+                className="rounded-lg bg-sky-800 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+                disabled={!adminToken.trim()}
+                type="submit"
+              >
+                Connect to Sheets
+              </button>
+              {activeAdminToken && (
+                <button
+                  className="rounded-lg border border-sky-400 px-3 py-2 text-xs font-semibold"
+                  onClick={() => {
+                    setActiveAdminToken('');
+                    setAdminToken('');
+                  }}
+                  type="button"
+                >
+                  Disconnect
+                </button>
+              )}
+            </form>
+            <p>The token stays in this page's memory and is sent only with governance requests. It is not stored, audited, or sent to Gemini. Local browser sign-in does not authorize Google Sheet changes. Use separate editor and approver identities.</p>
+            {store.currentActor?.role && (
+              <p className="font-semibold">
+                Connected role: {getCollegeDostRoleLabel(store.currentActor.role)}
+                {' · '}
+                {canEditDrafts ? 'can edit drafts' : 'read-only for drafts'}
+                {canReviewDrafts ? ' and can review' : ''}
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+            This project stores governance data in this browser profile only. Existing client-side admin sign-in is not server-enforced; do not use this local workflow as a secure shared approval system or enter credentials, personal information, or examination results.
+          </div>
+        )}
+        {lastReviewedAt && <p className="mt-3 text-[11px] text-slate-400">Last reviewed: {lastReviewedAt}</p>}
+      </section>
+
+      {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">{error}</p>}
+      {notice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">{notice}</p>}
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <div>
+            <h3 className="font-bold text-slate-900 dark:text-white">Content review findings</h3>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">No page content is changed during review.</p>
+          </div>
+          <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{findings.length} findings</span>
+        </div>
+        {findings.length === 0 ? (
+          <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">Run a review to check for missing category records, approvals or sources, stale or ambiguous dates, and conflicting details.</p>
+        ) : (
+          <div className="space-y-3">
+            {findings.map((finding) => {
+              const hasOpenDraft = activeDrafts.some((draft) => draft.findingId === finding.id);
+              return (
+                <article key={finding.id} className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h4 className="text-sm font-bold text-slate-900 dark:text-white">{findingLabels[finding.code] || 'Content needs human review'}</h4>
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${finding.severity === 'high' ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'}`}>{finding.severity}</span>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Field: {finding.field}</p>
+                      {finding.category && <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Knowledge category: {finding.category}</p>}
+                      {finding.route && <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Existing page route: {finding.route}</p>}
+                      {finding.relatedRoute && <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Related page: {finding.relatedRoute}</p>}
+                      <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">{finding.recommendation}</p>
+                      {finding.source && <p className="mt-2 break-all text-[11px] text-slate-400">Source: {finding.source.title} · {finding.source.locator}</p>}
+                    </div>
+                    {finding.code === 'sensitive_content_skipped' ? (
+                      <span className="shrink-0 rounded-lg bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                        Excluded from draft creation
+                      </span>
+                    ) : !canEditDrafts ? (
+                      <span className="shrink-0 rounded-lg bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                        Content Editor role required
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={hasOpenDraft || busyId === finding.id || remoteNeedsToken}
+                        onClick={() => handleCreateDraft(finding)}
+                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-teal-300 px-3 py-2 text-xs font-bold text-teal-800 hover:bg-teal-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-teal-800 dark:text-teal-200 dark:hover:bg-teal-950/40"
+                      >
+                        <FileText size={14} /> {hasOpenDraft ? 'Draft exists' : 'Prepare blank draft'}
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <div>
+            <h3 className="font-bold text-slate-900 dark:text-white">Drafts requiring review</h3>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Approval adds a sourced entry to the guide knowledge base; it does not publish site content.</p>
+          </div>
+          <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">{activeDrafts.length} open</span>
+        </div>
+        {activeDrafts.length === 0 ? (
+          <p className="text-sm text-slate-500 dark:text-slate-400">No open governance drafts.</p>
+        ) : (
+          <div className="space-y-3">
+            {activeDrafts.map((draft) => (
+              <article key={draft.id} className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-white">{draft.proposedEntry.title || 'Untitled draft — human details required'}</h4>
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Status: {draft.status.replaceAll('_', ' ')} · Created: {new Date(draft.createdAt).toLocaleString()}</p>
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Reason: {draft.changeReason.replaceAll('_', ' ')}</p>
+                    {draft.sources?.[0] && <p className="mt-1 break-all text-[11px] text-slate-400">Source: {draft.sources[0].title} · {draft.sources[0].locator}</p>}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={!canEditDrafts || busyId === draft.id || remoteNeedsToken}
+                      onClick={() => setEditingDraftId((current) => current === draft.id ? null : draft.id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+                    >
+                      <Pencil size={14} /> {editingDraftId === draft.id ? 'Close editor' : 'Edit'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canReviewDrafts || draft.status !== 'pending_review' || busyId === draft.id || remoteNeedsToken}
+                      onClick={() => handleApprove(draft.id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Check size={14} /> Approve
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canReviewDrafts || busyId === draft.id || remoteNeedsToken}
+                      onClick={() => handleReject(draft.id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-rose-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+                    >
+                      <X size={14} /> Reject
+                    </button>
+                  </div>
+                </div>
+                {editingDraftId === draft.id && canEditDrafts && (
+                  <GovernanceDraftEditor
+                    draft={draft}
+                    busy={busyId === draft.id || remoteNeedsToken}
+                    onCancel={() => setEditingDraftId(null)}
+                    onSave={handleSaveDraft}
+                  />
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+        <div className="mb-4 flex items-center gap-2">
+          <ClipboardCheck className="h-5 w-5 text-teal-700 dark:text-teal-300" />
+          <h3 className="font-bold text-slate-900 dark:text-white">Governance audit log</h3>
+        </div>
+        {store.auditLog.length === 0 ? (
+          <p className="text-sm text-slate-500 dark:text-slate-400">No draft or approval actions have been recorded.</p>
+        ) : (
+          <ol className="space-y-2">
+            {[...store.auditLog].reverse().slice(0, 30).map((event) => (
+              <li key={event.id} className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                  <span className="font-bold text-slate-800 dark:text-slate-100">{event.action.replaceAll('_', ' ')}</span>
+                  <span className="rounded-full bg-teal-100 px-2 py-0.5 text-[10px] font-bold text-teal-800 dark:bg-teal-950/60 dark:text-teal-300">{event.approvalStatus?.replaceAll('_', ' ') || 'not recorded'}</span>
+                  <span className="text-slate-500 dark:text-slate-400">{event.actorRole}: {event.actorId}</span>
+                  {event.initiatedBy?.id !== event.actorId && <span className="text-slate-400">initiated by {event.initiatedBy?.role}: {event.initiatedBy?.id}</span>}
+                  <time className="text-slate-400" dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleString()}</time>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{event.summary}</p>
+                {event.sources?.map((source) => <p key={`${event.id}-${source.id}`} className="mt-1 break-all text-[10px] text-slate-400">Source: {source.title} · {source.locator}</p>)}
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+      <p className="flex items-start gap-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+        Analysis is local and rule-based. It reads only static announcement titles/dates and allow-listed homepage notice fields; it does not read dynamic announcement descriptions, faculty profiles, admissions, payments, gallery uploads, passwords, API keys, or examination-result records, and it does not call an external AI service.
+      </p>
+    </div>
+  );
+}

@@ -1,46 +1,36 @@
-const DEFAULT_ADMIN_USERNAME = 'Shabir Ahmad';
-const DEFAULT_ADMIN_PASSWORD = '122011577';
-const ADMIN_AUTH_EVENT = 'casdct_admin_auth_updated';
+import { supabase, getSupabaseConfigError } from './supabase';
 
-const getConfiguredUsername = () => localStorage.getItem('admin_username') || DEFAULT_ADMIN_USERNAME;
-const getConfiguredPassword = () => localStorage.getItem('admin_password') || DEFAULT_ADMIN_PASSWORD;
+const getAuthorizedSession = async (session) => {
+  if (!session?.user) return null;
+  const { data: profile, error } = await supabase.from('profiles').select('role,full_name').eq('id', session.user.id).maybeSingle();
+  if (error) throw error;
+  if (!profile || !['admin', 'staff'].includes(profile.role)) return null;
+  return { user: { id: session.user.id, email: session.user.email, full_name: profile.full_name, role: profile.role } };
+};
 
-const isSignedIn = () => localStorage.getItem('casdct_is_logged_in') === 'true'
-  || (localStorage.getItem('isLoggedIn') === 'true' && localStorage.getItem('userRole') === 'admin');
-
-export const signInAdmin = async (username, password) => {
-  if (username.trim() !== getConfiguredUsername() || password !== getConfiguredPassword()) {
-    throw new Error('Incorrect admin username or password.');
+export const isLocalAdminConfigured = () => false;
+export const signInAdmin = async (email, password) => {
+  const configError = getSupabaseConfigError();
+  if (configError) throw new Error(configError);
+  const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+  if (error) throw error;
+  const authorized = await getAuthorizedSession(data.session);
+  if (!authorized) {
+    await supabase.auth.signOut();
+    throw new Error('This account does not have an admin or staff profile.');
   }
-  localStorage.setItem('casdct_is_logged_in', 'true');
-  localStorage.setItem('isLoggedIn', 'true');
-  localStorage.setItem('userRole', 'admin');
-  localStorage.setItem('adminUser', username.trim());
-  localStorage.setItem('casdct_admin_name', username.trim());
-  window.dispatchEvent(new Event(ADMIN_AUTH_EVENT));
-  return { username: username.trim(), role: 'admin' };
+  return authorized.user;
 };
-
-export const getAdminSession = async () => (isSignedIn()
-  ? { user: { username: localStorage.getItem('adminUser') || DEFAULT_ADMIN_USERNAME, role: 'admin' } }
-  : null);
-
+export const getAdminSession = async () => getAuthorizedSession((await supabase.auth.getSession()).data.session);
 export const subscribeAuthState = (callback) => {
-  const notify = () => callback(isSignedIn() ? {
-    user: { username: localStorage.getItem('adminUser') || DEFAULT_ADMIN_USERNAME, role: 'admin' }
-  } : null);
-  window.addEventListener(ADMIN_AUTH_EVENT, notify);
-  window.addEventListener('storage', notify);
-  return () => {
-    window.removeEventListener(ADMIN_AUTH_EVENT, notify);
-    window.removeEventListener('storage', notify);
-  };
+  let active = true;
+  const subscription = supabase.auth.onAuthStateChange((_event, session) => {
+    // Defer Supabase queries until after the auth callback has completed.
+    Promise.resolve().then(() => getAuthorizedSession(session)).then((value) => { if (active) callback(value); }).catch(() => { if (active) callback(null); });
+  }).data.subscription;
+  return () => { active = false; subscription.unsubscribe(); };
 };
-
 export const signOutLocalAdmin = async () => {
-  localStorage.removeItem('casdct_is_logged_in');
-  localStorage.removeItem('adminUser');
-  localStorage.removeItem('isLoggedIn');
-  localStorage.removeItem('userRole');
-  window.dispatchEvent(new Event(ADMIN_AUTH_EVENT));
+  const { error } = await supabase.auth.signOut();
+  if (error) throw error;
 };

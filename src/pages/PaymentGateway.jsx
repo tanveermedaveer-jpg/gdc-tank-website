@@ -55,6 +55,7 @@ export default function PaymentGateway() {
 
     return {
       studentId: initialId,
+      applicationDbId: navState.applicationDbId || stored.applicationDbId || '',
       studentName: initialName,
       program: initialProgram,
       isBs: isBs
@@ -149,7 +150,7 @@ export default function PaymentGateway() {
     }
 
     // Typical EasyPaisa transaction IDs are 11 digits
-    if (!/^\d{11}$/.test(cleanTrx) && cleanTrx.length < 8) {
+    if (!/^\d{11}$/.test(cleanTrx)) {
       setFormError(lang === 'ur' ? 'براہ کرم درست 11 ہندسوں والی ٹرانزیکشن آئی ڈی درج کریں۔' : 'Please enter a valid 11-digit EasyPaisa TRX ID.');
       return;
     }
@@ -164,6 +165,7 @@ export default function PaymentGateway() {
     try {
       const submissionPayload = {
         studentId: applicant.studentId,
+        applicationDbId: applicant.applicationDbId,
         studentName: applicant.studentName,
         program: applicant.program,
         amount: payableAmount,

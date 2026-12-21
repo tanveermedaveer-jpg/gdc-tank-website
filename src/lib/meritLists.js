@@ -1,4 +1,6 @@
 import { jsPDF } from 'jspdf';
+import { supabase } from './supabase';
+import { auditAdminAction, createApplication, fetchApplications, fetchPublicMeritLists, submitPayment } from './supabaseData';
 
 const ADMISSIONS_KEY = 'casdct_admissions';
 const PUBLISHED_LISTS_KEY = 'casdct_published_merit_lists';
@@ -173,11 +175,7 @@ export const submitOnlineAdmission = async (payload) => {
     throw new Error('Enter the student and father names before submitting the application.');
   }
 
-  const applications = readAdmissions();
   const applicationId = payload.applicationId || createId(`CASDCT-${new Date().getFullYear()}`);
-  if (applications.some((item) => item.regId === applicationId)) {
-    throw new Error('This application was already submitted. Refresh the page and contact the admission helpdesk if needed.');
-  }
   const programType = payload.programLevel || (String(payload.programType).includes('BS') ? 'BS' : 'Intermediate');
   const now = new Date().toISOString();
   const application = normalizeAdmission({
@@ -199,8 +197,7 @@ export const submitOnlineAdmission = async (payload) => {
     submittedAt: now,
     appliedAt: now
   });
-  writeStoredArray(ADMISSIONS_KEY, [application, ...applications]);
-  return { success: true, regId: applicationId };
+  return createApplication(application);
 };
 
 export const submitAdmissionPayment = async (payload, receiptFile) => {
@@ -210,57 +207,26 @@ export const submitAdmissionPayment = async (payload, receiptFile) => {
     throw new Error('Receipt must be a JPEG, PNG, or PDF file.');
   }
   const trxId = String(payload.trxId || '').trim();
-  if (!/^\d{8,11}$/.test(trxId)) throw new Error('Enter a valid transaction ID before submitting payment details.');
+  if (!/^\d{11}$/.test(trxId)) throw new Error('Enter a valid 11-digit transaction ID before submitting payment details.');
   const amount = Number(payload.amount);
   if (!Number.isFinite(amount) || amount <= 0) throw new Error('Payment amount must be greater than zero.');
 
-  const admissions = readAdmissions();
-  const index = admissions.findIndex((item) => item.regId === payload.studentId);
-  if (index < 0) throw new Error('The application could not be found in this browser. Reopen the application before submitting payment.');
-  const receiptId = createId('admission-receipt');
-  await storeLocalFile(receiptId, receiptFile, receiptFile.name, receiptFile.type);
-  const previousReceiptId = admissions[index].feeSlipFileId;
-  admissions[index] = normalizeAdmission({
-    ...admissions[index],
-    trxId,
-    paymentMethod: payload.paymentMethod || 'EasyPaisa',
-    feeAmount: amount,
-    feeSlipFileId: receiptId,
-    feeSlipUrl: '',
-    feeSlipName: receiptFile.name,
-    notes: payload.notes || '',
-    isPaid: true,
-    feeVerified: false,
-    paymentStatus: 'Pending',
-    paymentSubmittedAt: new Date().toISOString()
-  });
-  try {
-    writeStoredArray(ADMISSIONS_KEY, admissions);
-  } catch (error) {
-    await removeLocalFile(receiptId);
-    throw error;
-  }
-  if (previousReceiptId) {
-    try {
-      await removeLocalFile(previousReceiptId);
-    } catch (error) {
-      console.warn('Unable to remove the previous admission receipt:', error);
-    }
-  }
-  return { success: true };
+  return submitPayment({ ...payload, trxId, amount }, receiptFile);
 };
 
 export const fetchAdminAdmissions = async () => {
-  const admissions = readAdmissions().sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')));
-  return Promise.all(admissions.map(async (admission) => ({
-    ...admission,
-    feeSlipUrl: admission.feeSlipFileId
-      ? await getLocalFileUrl(admission.feeSlipFileId)
-      : admission.feeSlipUrl || ''
-  })));
+  return fetchApplications();
 };
 
 export const updateOnlineAdmission = async (applicationId, changes) => {
+  const { data: current, error: findError } = await supabase.from('applications').select('*').eq('tracking_code', applicationId).single();
+  if (findError) throw findError;
+  const nextStatus = changes.status || (changes.meritStatus === 'Selected' ? 'approved' : changes.meritStatus === 'Not Selected' ? 'rejected' : undefined);
+  const nextPayload = { ...(current.payload || {}), ...changes };
+  const { data: row, error } = await supabase.from('applications').update({ ...(nextStatus ? { status: nextStatus } : {}), payload: nextPayload }).eq('id', current.id).select().single();
+  if (error) throw error;
+  return { ...nextPayload, id: row.id, regId: row.tracking_code, applicationId: row.tracking_code, fullName: row.applicant_name, program: row.program, status: row.status };
+  /* Legacy local adapter retained for migration reference. */
   const admissions = readAdmissions();
   const index = admissions.findIndex((item) => item.regId === applicationId);
   if (index < 0) throw new Error('The admission record could not be found.');
@@ -296,6 +262,10 @@ export const updateOnlineAdmission = async (applicationId, changes) => {
 };
 
 export const deleteOnlineAdmission = async (applicationId) => {
+  const { error } = await supabase.from('applications').delete().eq('tracking_code', applicationId);
+  if (error) throw error;
+  return { success: true };
+  /* Legacy local adapter retained for migration reference. */
   const admissions = readAdmissions();
   const removed = admissions.find((item) => item.regId === applicationId);
   writeStoredArray(ADMISSIONS_KEY, admissions.filter((item) => item.regId !== applicationId));
@@ -313,15 +283,8 @@ export const clearOnlineAdmissions = async () => {
 };
 
 export const fetchPublishedMeritLists = async () => {
-  const lists = readPublishedLists().filter((list) => list.is_published !== false);
-  const hydrated = await Promise.all(lists.map(async (list) => ({
-    ...list,
-    pdf_url: list.pdf_file_id ? await getLocalFileUrl(list.pdf_file_id) : list.pdf_url || ''
-  })));
-  return hydrated.sort((a, b) =>
-    String(b.published_date || '').localeCompare(String(a.published_date || '')) ||
-    String(b.created_at || '').localeCompare(String(a.created_at || ''))
-  );
+  const rows = await fetchPublicMeritLists();
+  return rows.map((row) => ({ ...row.data, id: row.id, title: row.title, program: row.program, file_path: row.file_path, created_at: row.created_at }));
 };
 
 export const savePublishedMeritList = async ({ program, programLevel, quota, round, publishedDate, admissions }) => {
@@ -409,6 +372,15 @@ export const savePublishedMeritList = async ({ program, programLevel, quota, rou
   });
 
   const pdfBlob = document.output('blob');
+  const filePath = `merit-${Date.now()}-${String(program).replace(/[^a-z0-9]+/gi, '-')}.pdf`;
+  const upload = await supabase.storage.from('circulars').upload(filePath, pdfBlob, { contentType: 'application/pdf', upsert: true });
+  if (upload.error) throw upload.error;
+  const data = { session: MERIT_LIST_SESSION, program_level: programLevel, quota, round_number: listRound, published_date: publishedDate, student_rows: students, is_published: true };
+  const { data: row, error } = await supabase.from('merit_lists').insert({ program, title, file_path: filePath, data }).select().single();
+  if (error) { await supabase.storage.from('circulars').remove([filePath]); throw error; }
+  await auditAdminAction('merit-list.published', { id: row.id, program, round: listRound });
+  return { ...data, id: row.id, program, title, file_path: filePath, pdf_url: (await supabase.storage.from('circulars').createSignedUrl(filePath, 3600)).data?.signedUrl || '' };
+  /* Legacy browser-only publishing retained below for migration reference. */
   const fileId = createId('merit-pdf');
   await storeLocalFile(fileId, pdfBlob, `${title}.pdf`, 'application/pdf');
   const lists = readPublishedLists();
@@ -453,6 +425,14 @@ export const savePublishedMeritList = async ({ program, programLevel, quota, rou
 };
 
 export const deletePublishedMeritList = async (listId) => {
+  const { data: row, error: readError } = await supabase.from('merit_lists').select('file_path').eq('id', listId).single();
+  if (readError) throw readError;
+  const { error } = await supabase.from('merit_lists').delete().eq('id', listId);
+  if (error) throw error;
+  if (row.file_path) await supabase.storage.from('circulars').remove([row.file_path]);
+  await auditAdminAction('merit-list.deleted', { id: listId });
+  return { success: true };
+  /* Legacy browser-only deletion retained below for migration reference. */
   const lists = readPublishedLists();
   const removed = lists.find((list) => list.id === listId);
   if (!removed) return { success: true };
@@ -465,19 +445,18 @@ export const subscribePublishedMeritLists = (callback, onError) => {
   let active = true;
   const load = async () => {
     try {
-      const lists = await fetchPublishedMeritLists();
-      if (active) callback(lists);
+      const lists = await fetchPublicMeritLists();
+      if (active) callback(lists.map((row) => ({ ...row.data, id: row.id, title: row.title, program: row.program, file_path: row.file_path, created_at: row.created_at })));
     } catch (error) {
       if (active) onError?.(error);
     }
   };
   void load();
-  const unsubscribe = subscribeToStorageKeys([PUBLISHED_LISTS_KEY], load);
-  return () => {
-    active = false;
-    unsubscribe();
-  };
+  const channel = supabase.channel(`merit-lists-${crypto.randomUUID()}`).on('postgres_changes', { event: '*', schema: 'public', table: 'merit_lists' }, load).subscribe();
+  return () => { active = false; supabase.removeChannel(channel); };
 };
 
-export const subscribeAdminAdmissions = (onChanged) =>
-  subscribeToStorageKeys([ADMISSIONS_KEY], onChanged);
+export const subscribeAdminAdmissions = (onChanged) => {
+  const channel = supabase.channel(`applications-${crypto.randomUUID()}`).on('postgres_changes', { event: '*', schema: 'public', table: 'applications' }, onChanged).subscribe();
+  return () => supabase.removeChannel(channel);
+};

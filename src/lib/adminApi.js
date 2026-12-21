@@ -6,6 +6,8 @@ import {
   normalizeNoticeBoardContent
 } from './siteContentDefaults';
 import { signOutLocalAdmin } from './adminAuth';
+import { supabase } from './supabase';
+import { auditAdminAction, fetchApplications, fetchPublicFaculty, fetchPublicGallery, fetchPublicNotices, subscribeTable } from './supabaseData';
 import {
   clearOnlineAdmissions,
   deleteOnlineAdmission,
@@ -444,6 +446,9 @@ const getStoredLocalFileUrl = async (id) => {
 
 // URL resolution
 export const getLocalFileUrl = async (file) => {
+  if (file?.receipt_path) return (await supabase.storage.from('receipts').createSignedUrl(file.receipt_path, 3600)).data?.signedUrl || '';
+  if (file?.media_path) return (await supabase.storage.from('gallery').createSignedUrl(file.media_path, 3600)).data?.signedUrl || '';
+  if (file?.file_path) return (await supabase.storage.from('circulars').createSignedUrl(file.file_path, 3600)).data?.signedUrl || '';
   if (!file) return '';
   if (typeof file === 'string') return file;
   const localFileId = file.localFileId;
@@ -457,11 +462,71 @@ export const getPublicFileUrl = (file) => getLocalFileUrl(file);
 export const publicFileUrl = (file) => getLocalFileUrl(file);
 export const localFileUrl = (file) => getLocalFileUrl(file);
 
-export const getAdminSessionUsername = () => localStorage.getItem('casdct_admin_name') || localStorage.getItem('adminUser') || 'Admin';
+export const getAdminSessionUsername = () => 'Admin';
 export const signOutAdmin = signOutLocalAdmin;
 
 // Main Admin Request Handler
 export const adminRequest = async (action, payload = {}) => {
+  // Live Supabase-backed admin operations. The legacy browser adapter below remains only for non-database site settings.
+  if (action === 'admin.bootstrap') {
+    const [admissions, facultyRows, galleryRows, noticeRows, circularRows, meritResult, paymentsResult] = await Promise.all([
+      fetchApplications(), supabase.from('faculty_members').select('*').order('created_at'), supabase.from('gallery_items').select('*').order('created_at', { ascending: false }), supabase.from('notices').select('*').order('created_at', { ascending: false }), supabase.from('circulars').select('*').order('created_at', { ascending: false }), supabase.from('merit_lists').select('*').order('created_at', { ascending: false }), supabase.from('payments').select('*').order('created_at', { ascending: false })
+    ]);
+    for (const result of [facultyRows, galleryRows, noticeRows, circularRows, meritResult, paymentsResult]) if (result.error) throw result.error;
+    const trxCounts = paymentsResult.data.reduce((counts, payment) => ({ ...counts, [payment.trx_id]: (counts[payment.trx_id] || 0) + 1 }), {});
+    const applicationById = new Map(admissions.map((application) => [application.id, application]));
+    for (const payment of paymentsResult.data) {
+      const application = applicationById.get(payment.application_id); if (!application) continue;
+      application.trxId = payment.trx_id; application.feeAmount = payment.amount; application.paymentId = payment.id; application.paymentStatus = payment.status;
+      application.feeVerified = payment.status === 'verified'; application.feeSlipPath = payment.receipt_path;
+      application.feeSlipUrl = (await supabase.storage.from('receipts').createSignedUrl(payment.receipt_path, 3600)).data?.signedUrl || '';
+      application.trxDuplicate = trxCounts[payment.trx_id] > 1;
+    }
+    const gallery = await Promise.all(galleryRows.data.map(async (row) => ({ ...row, media_path: row.media_path, publicUrl: (await supabase.storage.from('gallery').createSignedUrl(row.media_path, 3600)).data?.signedUrl || '', status: row.status })));
+    const { data: auth } = await supabase.auth.getUser();
+    const { data: profile } = auth.user ? await supabase.from('profiles').select('full_name').eq('id', auth.user.id).maybeSingle() : { data: null };
+    return { username: profile?.full_name || auth.user?.email || 'Admin', admissions, faculty: await Promise.all(facultyRows.data.map(async (row) => normalizeFacultyItem({ ...row, id: row.id, name: row.full_name, photo_url: row.photo_path ? (await supabase.storage.from('gallery').createSignedUrl(row.photo_path, 3600)).data?.signedUrl || '' : '' }))), gallery: gallery.map(normalizeMediaItem), circulars: circularRows.data, notices: noticeRows.data, payments: paymentsResult.data, publishedMeritLists: await Promise.all(meritResult.data.map(async (row) => ({ ...row.data, id: row.id, title: row.title, program: row.program, file_path: row.file_path, pdf_url: (await supabase.storage.from('circulars').createSignedUrl(row.file_path, 3600)).data?.signedUrl || '' }))), settings: { ...DEFAULT_SETTINGS }, popupNotice: getStoredData(STORAGE_KEYS.POPUP_NOTICE, DEFAULT_POPUP_NOTICE) };
+  }
+  if (action === 'admin.admission.update') {
+    if (payload.feeVerified !== undefined) {
+      const { data: application } = await supabase.from('applications').select('id').eq('tracking_code', payload.regId).single();
+      const { error } = await supabase.from('payments').update({ status: payload.feeVerified ? 'verified' : 'rejected' }).eq('application_id', application.id);
+      if (error) throw error;
+      await auditAdminAction(payload.feeVerified ? 'payment.verified' : 'payment.rejected', { application_id: application.id });
+    }
+    const updated = await updateOnlineAdmission(payload.regId, payload);
+    await auditAdminAction('application.updated', { tracking_code: payload.regId, changes: Object.keys(payload).filter((key) => key !== 'regId') });
+    return updated;
+  }
+  if (action === 'admin.admission.delete') { const result = await deleteOnlineAdmission(payload.regId); await auditAdminAction('application.deleted', { tracking_code: payload.regId }); return result; }
+  if (action === 'admin.admissions.clear') { const { error } = await supabase.from('applications').delete().neq('id', ''); if (error) throw error; return { success: true }; }
+  if (action === 'admin.circular.delete') { const { data } = await supabase.from('circulars').select('file_path').eq('id', payload.id).single(); const { error } = await supabase.from('circulars').delete().eq('id', payload.id); if (error) throw error; if (data?.file_path) await supabase.storage.from('circulars').remove([data.file_path]); await auditAdminAction('circular.deleted', { id: payload.id }); return { success: true }; }
+  if (action === 'admin.notice.save') {
+    const n = payload.notice || payload; const values = { title: n.title, body: n.body || n.content || '', category: n.category || 'General', is_published: n.is_published ?? n.isPublished ?? true };
+    const result = n.id ? await supabase.from('notices').update(values).eq('id', n.id).select().single() : await supabase.from('notices').insert(values).select().single(); if (result.error) throw result.error; await auditAdminAction('notice.saved', { id: result.data.id }); return result.data;
+  }
+  if (action === 'admin.notice.delete') { const { error } = await supabase.from('notices').delete().eq('id', payload.id); if (error) throw error; await auditAdminAction('notice.deleted', { id: payload.id }); return { success: true }; }
+  if (action === 'admin.homeContent.save') {
+    const home = payload.homeContent || payload; const board = home.noticeBoard || {};
+    const rows = [
+      ...(board.title || board.summary ? [{ title: board.title || 'Notice Board', body: [board.summary, board.content].filter(Boolean).join('\n\n'), category: 'notice-board', is_published: true }] : []),
+      ...(home.tickerAnnouncements || []).map((title) => ({ title, body: title, category: 'ticker', is_published: true }))
+    ];
+    const { error: hideError } = await supabase.from('notices').update({ is_published: false }).eq('is_published', true); if (hideError) throw hideError;
+    if (rows.length) { const { error } = await supabase.from('notices').insert(rows); if (error) throw error; }
+    await auditAdminAction('notices.published', { count: rows.length }); return { success: true };
+  }
+  if (action === 'admin.gallery.moderate' || action === 'admin.gallery.approve' || action === 'admin.gallery.reject' || action === 'admin.gallery.category') {
+    const status = action === 'admin.gallery.approve' ? 'approved' : action === 'admin.gallery.reject' ? 'rejected' : payload.status;
+    const { data, error } = await supabase.from('gallery_items').update({ ...(status ? { status } : {}), ...(payload.category ? { category: payload.category } : {}) }).eq('id', payload.id).select().single();
+    if (error) throw error; await auditAdminAction(`gallery.${status || 'updated'}`, { id: payload.id }); return normalizeMediaItem(data);
+  }
+  if (action === 'admin.gallery.delete') { const { data } = await supabase.from('gallery_items').select('media_path').eq('id', payload.id).single(); const { error } = await supabase.from('gallery_items').delete().eq('id', payload.id); if (error) throw error; if (data?.media_path) await supabase.storage.from('gallery').remove([data.media_path]); await auditAdminAction('gallery.deleted', { id: payload.id }); return { success: true }; }
+  if (action === 'admin.faculty.save') {
+    const f = payload.faculty || payload; const row = { full_name: f.full_name || f.name, designation: f.designation || f.role, department: f.department || f.dept, qualification: f.qualification || f.qual, photo_path: f.photo_path || null, is_active: f.is_active ?? true };
+    const result = f.id ? await supabase.from('faculty_members').update(row).eq('id', f.id).select().single() : await supabase.from('faculty_members').insert(row).select().single(); if (result.error) throw result.error; await auditAdminAction('faculty.saved', { id: result.data.id }); return normalizeFacultyItem({ ...result.data, name: result.data.full_name });
+  }
+  if (action === 'admin.faculty.delete') { const { error } = await supabase.from('faculty_members').delete().eq('id', payload.id); if (error) throw error; await auditAdminAction('faculty.deleted', { id: payload.id }); return { success: true }; }
   if (action === 'admin.bootstrap') {
     const rawGallery = getStoredData(STORAGE_KEYS.GALLERY, DEFAULT_GALLERY_ITEMS);
     const rawFaculty = getStoredData(STORAGE_KEYS.FACULTY, DEFAULT_FACULTY_MEMBERS);
@@ -639,6 +704,29 @@ export const adminRequest = async (action, payload = {}) => {
 
 // Admin File Request (handles file uploads with image compression)
 export const adminFileRequest = async (action, payload = {}, file) => {
+  if (action === 'admin.gallery.upload') {
+    if (!file) throw new Error('Choose a file to upload.');
+    const path = `${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const uploaded = await supabase.storage.from('gallery').upload(path, file, { contentType: file.type, upsert: false }); if (uploaded.error) throw uploaded.error;
+    const result = await supabase.from('gallery_items').insert({ title: payload.title || file.name, category: payload.category || 'facilities', media_path: path, status: 'approved' }).select().single();
+    if (result.error) { await supabase.storage.from('gallery').remove([path]); throw result.error; }
+    await auditAdminAction('gallery.uploaded', { id: result.data.id });
+    return normalizeMediaItem({ ...result.data, publicUrl: (await supabase.storage.from('gallery').createSignedUrl(path, 3600)).data?.signedUrl || '' });
+  }
+  if (action === 'admin.circular.save') {
+    if (!file) throw new Error('Choose a circular file to upload.');
+    const path = `${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const uploaded = await supabase.storage.from('circulars').upload(path, file, { contentType: file.type, upsert: false }); if (uploaded.error) throw uploaded.error;
+    const result = await supabase.from('circulars').insert({ title: payload.title || file.name, file_path: path }).select().single();
+    if (result.error) { await supabase.storage.from('circulars').remove([path]); throw result.error; }
+    await auditAdminAction('circular.uploaded', { id: result.data.id }); return result.data;
+  }
+  if (action === 'admin.faculty.save' && file) {
+    const path = `faculty/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const uploaded = await supabase.storage.from('gallery').upload(path, file, { contentType: file.type, upsert: true }); if (uploaded.error) throw uploaded.error;
+    payload.faculty = { ...(payload.faculty || payload), photo_path: path }; delete payload.faculty.photo_url; delete payload.faculty.image_url;
+    return adminRequest(action, payload);
+  }
   let fileData = '';
   if (file && action !== 'admin.circular.save') {
     fileData = await compressImageFile(file);
@@ -735,11 +823,22 @@ export const adminFileRequest = async (action, payload = {}, file) => {
 
 // Public File Request (visitor gallery upload, online admission form)
 export const publicFileRequest = async (action, payload = {}, file) => {
+  if (action === 'public.admission.submit' || action === 'user.admission.submit') {
+    return submitOnlineAdmission({ ...payload, applicationId: payload.applicationId || payload.student_id, studentName: payload.studentName || payload.fullName || payload.name, fatherName: payload.fatherName || payload.father_name, programLevel: payload.programLevel || payload.programType || 'Intermediate', marksObtained: payload.marksObtained || payload.obtained_marks || payload.matricMarks, marksTotal: payload.marksTotal || payload.total_marks || payload.matricTotal });
+  }
   if (action === 'public.admission.submit') {
     return submitOnlineAdmission(payload);
   }
   if (action === 'public.payment.submit' || action === 'user.payment.verify') {
     return submitAdmissionPayment(payload, file);
+  }
+  if (action === 'public.gallery.upload' || action === 'user.gallery.share') {
+    if (!file) throw new Error('Choose a photo or video to submit.');
+    const path = `public-${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const uploaded = await supabase.storage.from('gallery').upload(path, file, { contentType: file.type, upsert: false }); if (uploaded.error) throw uploaded.error;
+    const result = await supabase.from('gallery_items').insert({ title: payload.title || file.name, category: payload.category || 'facilities', media_path: path, status: 'pending' });
+    if (result.error) { await supabase.storage.from('gallery').remove([path]); throw result.error; }
+    return { success: true };
   }
   let fileData = '';
   if (file) {
@@ -799,6 +898,10 @@ export const fileRequest = async (action, payload, file) => publicFileRequest(ac
 
 // Subscriptions
 export const subscribeApprovedGallery = (callback) => {
+  let active = true;
+  const refresh = async () => { try { const rows = await fetchPublicGallery(); if (active) callback(await Promise.all(rows.map(async (row) => normalizeMediaItem({ ...row, publicUrl: (await supabase.storage.from('gallery').createSignedUrl(row.media_path, 3600)).data?.signedUrl || '' })))); } catch (error) { if (active) console.error('Gallery query failed:', error); } };
+  refresh(); const stop = subscribeTable('gallery_items', refresh); return () => { active = false; stop(); };
+  /* Legacy local subscription retained for fallback environments. */
   if (typeof callback !== 'function') return () => {};
   const notify = () => {
     const data = getStoredData(STORAGE_KEYS.GALLERY, DEFAULT_GALLERY_ITEMS);
@@ -813,6 +916,10 @@ export const subscribeApprovedGallery = (callback) => {
 };
 
 export const subscribeFaculty = (callback) => {
+  let active = true;
+  const refresh = async () => { try { const rows = await fetchPublicFaculty(); if (active) callback(rows.map((row) => normalizeFacultyItem({ ...row, name: row.full_name, photo_url: row.photo_url }))); } catch (error) { if (active) console.error('Faculty query failed:', error); } };
+  refresh(); const stop = subscribeTable('faculty_members', refresh); return () => { active = false; stop(); };
+  /* Legacy local subscription retained for fallback environments. */
   if (typeof callback !== 'function') return () => {};
   const notify = () => {
     const data = getStoredData(STORAGE_KEYS.FACULTY, DEFAULT_FACULTY_MEMBERS);
@@ -847,6 +954,10 @@ export const subscribeMeritList = (callback) => {
 };
 
 export const subscribeAnnouncements = (callback) => {
+  let active = true;
+  const refresh = async () => { try { const rows = await fetchPublicNotices(); if (active) callback(rows); } catch (error) { if (active) console.error('Notice query failed:', error); } };
+  refresh(); const stop = subscribeTable('notices', refresh); return () => { active = false; stop(); };
+  /* Legacy local subscription retained for fallback environments. */
   if (typeof callback !== 'function') return () => {};
   const notify = () => {
     const data = getStoredData(STORAGE_KEYS.NOTICES, DEFAULT_CIRCULAR_ITEMS);
@@ -858,6 +969,10 @@ export const subscribeAnnouncements = (callback) => {
 };
 
 export const subscribeHomeContent = (callback) => {
+  let active = true;
+  const refresh = async () => { try { const rows = await fetchPublicNotices(); if (active) callback({ notices: rows, tickerAnnouncements: rows.map((row) => row.title), noticeBoard: { ...DEFAULT_NOTICE_BOARD_CONTENT, announcements: rows.map((row) => ({ id: row.id, title: row.title, body: row.body, category: row.category, created_at: row.created_at })) } }); } catch (error) { if (active) console.error('Published notice query failed:', error); } };
+  refresh(); const stop = subscribeTable('notices', refresh); return () => { active = false; stop(); };
+  /* Legacy local subscription retained for fallback environments. */
   if (typeof callback !== 'function') return () => {};
   const notify = () => {
     const settings = getStoredData(STORAGE_KEYS.SETTINGS, DEFAULT_SETTINGS);

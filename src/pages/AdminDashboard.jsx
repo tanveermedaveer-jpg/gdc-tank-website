@@ -30,6 +30,8 @@ import {
 } from '../lib/meritLists';
 import { COLLEGE_ADDRESS, COLLEGE_PHONE } from '../lib/contactDetails';
 import { DEFAULT_HOME_CONTENT } from '../lib/siteContentDefaults';
+import { supabase } from '../lib/supabase';
+import { auditAdminAction } from '../lib/supabaseData';
 
 const isVideoMediaFile = (file) => {
   if (!file) return false;
@@ -445,6 +447,11 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
   const [homeContentDraft, setHomeContentDraft] = useState(DEFAULT_HOME_CONTENT);
   const [homeContentError, setHomeContentError] = useState('');
   const [isSavingHomeContent, setIsSavingHomeContent] = useState(false);
+  const [accountName, setAccountName] = useState('');
+  const [accountEmail, setAccountEmail] = useState('');
+  const [accountPassword, setAccountPassword] = useState('');
+  const [accountNotice, setAccountNotice] = useState('');
+  const [accountSaving, setAccountSaving] = useState(false);
 
   // Payment Gateway & Fee Settings State
   const [easypaisaTitle, setEasypaisaTitle] = useState('GDC Tank Admission Fund');
@@ -459,6 +466,37 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
   useEffect(() => () => {
     if (adminUploadCloseTimer.current) window.clearTimeout(adminUploadCloseTimer.current);
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+      const { data: profile } = await supabase.from('profiles').select('full_name').eq('id', user.id).maybeSingle();
+      if (active) { setAccountName(profile?.full_name || ''); setAccountEmail(user.email || ''); }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  const handleAccountSave = async (event) => {
+    event.preventDefault(); setAccountSaving(true); setAccountNotice('');
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error('Your admin session has expired. Sign in again.');
+      const { error: profileError } = await supabase.from('profiles').update({ full_name: accountName.trim() }).eq('id', user.id);
+      if (profileError) throw profileError;
+      const updates = {};
+      if (accountEmail.trim() && accountEmail.trim() !== user.email) updates.email = accountEmail.trim();
+      if (accountPassword) updates.password = accountPassword;
+      if (Object.keys(updates).length) {
+        const { error } = await supabase.auth.updateUser(updates);
+        if (error) throw error;
+      }
+      await auditAdminAction('account.settings.updated', { emailChanged: Boolean(updates.email), passwordChanged: Boolean(updates.password) });
+      setAccountPassword(''); setAccountNotice(updates.email ? 'Profile saved. Check the new email inbox and confirm the email-change link.' : 'Account profile updated.');
+    } catch (error) { setAccountNotice(error.message || 'Account settings could not be saved.'); }
+    finally { setAccountSaving(false); }
+  };
 
   useEffect(() => {
     if (!facultyPhotoFile) return undefined;
@@ -2399,6 +2437,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                               onChange={(event) => updateFeeDraft(st.regId, 'trxId', event.target.value)}
                               className="w-36 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
                             />
+                            {st.trxDuplicate && <span className="mt-1 inline-block rounded bg-red-100 px-2 py-1 text-[10px] font-extrabold uppercase text-red-700 dark:bg-red-950/50 dark:text-red-300">Duplicate TRX ID</span>}
                           </td>
                           <td className="p-3">
                             <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${hasReceipt ? 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>
@@ -2867,6 +2906,18 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
           {/* ---------------- SETTINGS TAB ---------------- */}
           {activeTab === 'settings' && (
             <div className="w-full max-w-6xl mx-auto px-4 space-y-8">
+
+              <form onSubmit={handleAccountSave} className="rounded-2xl border border-teal-200 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-900 sm:p-8">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">Admin Account Settings</h2>
+                <p className="mt-1 text-xs text-slate-500">Update your Supabase profile and sign-in credentials.</p>
+                <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">Display Name<input className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-white" value={accountName} onChange={(event) => setAccountName(event.target.value)} required /></label>
+                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">Email<input type="email" className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-white" value={accountEmail} onChange={(event) => setAccountEmail(event.target.value)} required /></label>
+                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300 sm:col-span-2">New Password (optional)<input type="password" autoComplete="new-password" minLength={8} className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-white" value={accountPassword} onChange={(event) => setAccountPassword(event.target.value)} placeholder="Leave blank to keep the current password" /></label>
+                </div>
+                {accountNotice && <p className="mt-4 text-sm text-teal-700 dark:text-teal-300" role="status">{accountNotice}</p>}
+                <button disabled={accountSaving} className="mt-5 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-60">{accountSaving ? 'Saving…' : 'Save Account Settings'}</button>
+              </form>
               
               {/* Institutional & Admin Credentials Form Card */}
               <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-6 sm:p-8 shadow-sm space-y-8">

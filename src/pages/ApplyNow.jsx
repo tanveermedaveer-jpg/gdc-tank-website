@@ -31,6 +31,7 @@ const createInitialFormData = () => ({
   shift: 'Morning',
   studentName: '',
   fatherName: '',
+  email: '',
   dob: '',
   gender: 'Male',
   cnic: '',
@@ -95,6 +96,7 @@ const translations = {
     studentNamePlaceholder: 'Enter your full name',
     fatherName: "Father's Name",
     fatherNamePlaceholder: "Enter father's name",
+    email: 'Email Address',
     dob: 'Date of Birth',
     gender: 'Gender',
     male: 'Male',
@@ -187,6 +189,7 @@ const translations = {
     cnic: 'طالب علم کا شناختی کارڈ / بے فارم',
     fatherCnic: 'والد کا شناختی کارڈ',
     cnicPlaceholder: '12101-1234567-1',
+    email: 'ای میل ایڈریس',
     mobile: 'فعال موبائل نمبر',
     mobilePlaceholder: '03001234567',
     whatsapp: 'واٹس ایپ نمبر',
@@ -347,7 +350,7 @@ const ApplyNow = () => {
     };
 
     try {
-      await publicFileRequest('public.admission.submit', {
+      const applicationResult = await publicFileRequest('public.admission.submit', {
         applicationId: studentId,
         ...formData,
         session: '2026-27',
@@ -358,6 +361,7 @@ const ApplyNow = () => {
         marksTotal,
         quota: formData.quota
       });
+      applicant.applicationDbId = applicationResult.applicationDbId;
 
       try {
         sessionStorage.setItem('casdct_current_applicant', JSON.stringify(applicant));
@@ -562,6 +566,7 @@ const ApplyNow = () => {
                   <div className="grid gap-4 sm:grid-cols-2">
                     {renderTextField('studentName', labels.studentName, { placeholder: labels.studentNamePlaceholder })}
                     {renderTextField('fatherName', labels.fatherName, { placeholder: labels.fatherNamePlaceholder })}
+                    {renderTextField('email', labels.email, { type: 'email', placeholder: 'name@example.com' })}
                     {renderTextField('dob', labels.dob, { type: 'date' })}
                     <label className={labelClass}>
                       {labels.gender}

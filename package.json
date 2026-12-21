@@ -6,12 +6,14 @@
   "scripts": {
     "dev": "vite",
     "build": "node node_modules/vite/bin/vite.js build",
+    "typecheck": "tsc --noEmit",
     "lint": "oxlint",
     "test": "node --test",
     "preview": "vite preview"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.0",
+    "@supabase/supabase-js": "^2.120.1",
     "firebase": "^10.8.0",
     "jspdf": "^4.2.1",
     "lucide-react": "^1.33.0",
@@ -29,6 +31,7 @@
     "oxlint": "^1.75.0",
     "postcss": "^8.5.26",
     "tailwindcss": "^4.3.3",
+    "typescript": "^7.1.2",
     "vite": "^8.2.0"
   },
   "overrides": {}

@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
   ClipboardCheck,
   FileText,
   Pencil,
   RefreshCw,
+  Trash2,
   X
 } from 'lucide-react';
 import { subscribeHomeContent } from '../lib/adminApi';
@@ -14,6 +16,7 @@ import {
   approveKnowledgeDraft,
   clearLocalGovernanceAuditLog,
   createKnowledgeDraftFromFinding,
+  deleteKnowledgeDraft,
   getCollegeKnowledgeStore,
   rejectKnowledgeDraft,
   reviewCollegeContent,
@@ -27,6 +30,7 @@ import {
   canFallbackToLocal,
   clearGovernanceAuditLogs,
   createSupabaseGovernanceDraft,
+  deleteSupabaseGovernanceDraft,
   getLocalGovernanceStore,
   loadAdminGovernanceStore,
   reviewSupabaseGovernanceDraft,
@@ -38,6 +42,17 @@ const fieldClass = 'w-full rounded-xl border border-slate-200 bg-white px-3 py-2
 const labelClass = 'mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300';
 const OPEN_DRAFT_STATUSES = new Set(['draft', 'pending_review', 'needs_revision']);
 const SUPABASE_ENABLED = isSupabaseConfigured;
+
+function filterActionableFindings(findings) {
+  const seen = new Set();
+  return findings.filter((finding) => {
+    if (finding.code === 'missing_required_field' && ['title', 'content', 'keywords'].includes(finding.field)) return false;
+    const key = [finding.code, finding.entityId || '', finding.field || '', finding.route || ''].join('|');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 function emptyGovernanceStore() {
   return {
@@ -196,7 +211,7 @@ export default function CollegeDostGovernancePanel() {
   const [editingDraftId, setEditingDraftId] = useState(null);
   const [isAddRecordOpen, setIsAddRecordOpen] = useState(false);
   const [isClearAuditOpen, setIsClearAuditOpen] = useState(false);
-  const [showAllFindings, setShowAllFindings] = useState(false);
+  const [showRawChecks, setShowRawChecks] = useState(false);
   const [newRecord, setNewRecord] = useState({
     category: 'institution',
     title: '',
@@ -434,6 +449,26 @@ export default function CollegeDostGovernancePanel() {
     }
   };
 
+  const handleDeleteDraft = async (draftId) => {
+    if (!window.confirm('Delete this governance draft permanently? This cannot be undone.')) return;
+    setBusyId(draftId);
+    setError('');
+    setNotice('');
+    try {
+      const updatedStore = await performStoreMutation(
+        () => deleteSupabaseGovernanceDraft(draftId),
+        () => deleteKnowledgeDraft(draftId)
+      );
+      setStore(updatedStore);
+      setEditingDraftId(null);
+      setNotice('Governance draft deleted.');
+    } catch (deleteError) {
+      setError(deleteError.message || 'Draft could not be deleted.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
   const handleRefreshGovernance = async () => {
     setBusyId('refresh');
     setError('');
@@ -488,6 +523,7 @@ export default function CollegeDostGovernancePanel() {
   };
 
   const activeDrafts = store.pendingDrafts.filter((draft) => OPEN_DRAFT_STATUSES.has(draft.status));
+  const displayedFindings = showRawChecks ? findings : filterActionableFindings(findings);
   const remoteNeedsToken = SUPABASE_ENABLED && storageMode !== 'Safe Local Mode (Fallback)' && !store.currentActor;
   const canEditDrafts = storageMode === 'Safe Local Mode (Fallback)' || store.currentActor?.permissions?.canEditDrafts === true;
   const canReviewDrafts = storageMode === 'Safe Local Mode (Fallback)' || store.currentActor?.permissions?.canReviewDrafts === true;
@@ -585,21 +621,21 @@ export default function CollegeDostGovernancePanel() {
       </aside>
       </div>
 
-      <details id="governance-findings" className="order-last rounded-xl border border-slate-200 bg-white shadow-sm">
-      <summary className="cursor-pointer px-4 py-3 text-sm font-bold">Audit findings & draft preparation ({findings.length})</summary>
+      <details id="governance-findings" className="group order-last rounded-xl border border-slate-200 bg-white shadow-sm">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-600 hover:text-teal-800"><ChevronDown className="transition-transform group-open:rotate-180" size={14} />Show audit findings <span className="text-slate-400">({displayedFindings.length} actionable{findings.length !== displayedFindings.length ? ` · ${findings.length} raw` : ''})</span></summary>
       <section className="border-t border-slate-100 p-4">
         <div className="mb-4 flex items-center justify-between gap-3">
           <div>
-            <h3 className="font-bold text-slate-900 dark:text-white">Content review findings</h3>
+            <h3 className="font-bold text-slate-900 dark:text-white">Audit findings & draft preparation</h3>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">No page content is changed during review.</p>
           </div>
-          <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{findings.length} findings</span>
+          <button aria-pressed={showRawChecks} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:border-teal-500 hover:text-teal-800" onClick={() => setShowRawChecks((current) => !current)} type="button">{showRawChecks ? 'Show actionable only' : 'Show all raw checks'}</button>
         </div>
-        {findings.length === 0 ? (
+        {displayedFindings.length === 0 ? (
           <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">Run a review to check for missing category records, approvals or sources, stale or ambiguous dates, and conflicting details.</p>
         ) : (
           <div className="space-y-3">
-            {findings.slice(0, showAllFindings ? findings.length : 5).map((finding) => {
+            {displayedFindings.map((finding) => {
               const hasOpenDraft = activeDrafts.some((draft) => draft.findingId === finding.id);
               return (
                 <article key={finding.id} className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
@@ -640,7 +676,6 @@ export default function CollegeDostGovernancePanel() {
             })}
           </div>
         )}
-        {findings.length > 5 && <button className="mt-3 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700" onClick={() => setShowAllFindings((current) => !current)} type="button">{showAllFindings ? 'Show fewer findings' : `Show more findings (${findings.length - 5} remaining)`}</button>}
       </section>
       </details>
 
@@ -689,6 +724,14 @@ export default function CollegeDostGovernancePanel() {
                       className="inline-flex items-center gap-1.5 rounded-lg bg-rose-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
                     >
                       <X size={14} /> Reject
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canEditDrafts || busyId === draft.id || remoteNeedsToken}
+                      onClick={() => handleDeleteDraft(draft.id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 px-3 py-2 text-xs font-semibold text-rose-700 disabled:opacity-40 dark:border-rose-900 dark:text-rose-300"
+                    >
+                      <Trash2 size={14} /> Delete
                     </button>
                   </div>
                 </div>

@@ -189,6 +189,19 @@ export async function saveSupabaseGovernanceDraft(draftId, form) {
   return loadAdminGovernanceStore();
 }
 
+export async function deleteSupabaseGovernanceDraft(draftId) {
+  const user = await requireAdmin();
+  const { data: draft, error: lookupError } = await supabase.from('governance_drafts').select('id, status').eq('id', draftId).single();
+  if (lookupError) throw lookupError;
+  if (!DRAFT_STATUSES.has(draft.status) || ['approved', 'published', 'rejected'].includes(draft.status)) {
+    throw new Error('Only an open governance draft can be deleted.');
+  }
+  const { error } = await supabase.from('governance_drafts').delete().eq('id', draftId);
+  if (error) throw error;
+  await writeGovernanceAudit(user, 'draft_deleted', 'A human administrator deleted a governance draft.', { entityType: 'pending_draft', entityId: draftId, approvalStatus: 'deleted' });
+  return loadAdminGovernanceStore();
+}
+
 export async function reviewSupabaseGovernanceDraft(draftId, decision) {
   if (!['approve', 'reject'].includes(decision)) throw new Error('Unsupported governance review decision.');
   const user = await requireAdmin();

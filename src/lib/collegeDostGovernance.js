@@ -1089,5 +1089,24 @@ export async function rejectKnowledgeDraft(draftId) {
   return writeStore(store);
 }
 
+export async function deleteKnowledgeDraft(draftId) {
+  const administrator = await requireAdministrator();
+  const store = getCollegeKnowledgeStore();
+  const index = store.pendingDrafts.findIndex((item) => item.id === draftId && ['draft', 'pending_review', 'needs_revision'].includes(item.status));
+  if (index < 0) throw new Error('This draft is not available for deletion.');
+  const [draft] = store.pendingDrafts.splice(index, 1);
+  appendAudit(store, {
+    actorType: 'human',
+    actorId: administrator.id,
+    actorRole: administrator.role,
+    action: 'draft_deleted',
+    approvalStatus: 'deleted',
+    entityType: 'pending_draft',
+    entityId: draftId,
+    summary: 'A human administrator deleted a governance draft.'
+  });
+  return writeStore(store);
+}
+
 export const COLLEGE_KNOWLEDGE_STORAGE_KEY = STORAGE_KEY;
 export const COLLEGE_KNOWLEDGE_LEGACY_STORAGE_KEY = LEGACY_STORAGE_KEY;

@@ -7,6 +7,14 @@ import { getGuideReplyWithLocalFallback } from '../services/googleBackendClient'
 import collegeEmblem from '../assets/logo.jpg';
 
 const MAX_MESSAGE_LENGTH = 500;
+const QUICK_ACTION_IDS = new Set(['admission', 'apply', 'merit', 'payment', 'contact']);
+
+function getWelcomeMessage(language) {
+  if (language === 'en') {
+    return 'Assalam-o-Alaikum! Welcome to the official digital portal of Govt. Captain Ashfaq Shaheed Degree College, Tank. I am College Dost AI, here to guide you through admissions, merit lists, academic programs, fee verification, and student services.';
+  }
+  return getGuideCopy(language).welcome;
+}
 
 export default function CollegeDostWidget() {
   const { language: siteLanguage } = useLanguage();
@@ -15,14 +23,14 @@ export default function CollegeDostWidget() {
   const [isOpen, setIsOpen] = useState(false);
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState(() => [
-    { id: 0, role: 'assistant', text: getGuideCopy(initialLanguage).welcome }
+    { id: 0, role: 'assistant', text: getWelcomeMessage(initialLanguage) }
   ]);
   const nextMessageId = useRef(1);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
   const copy = getGuideCopy(language);
   const direction = GUIDE_LANGUAGES.find((item) => item.code === language)?.direction || 'ltr';
-  const quickLinks = getQuickLinks(language);
+  const quickLinks = getQuickLinks(language).filter((link) => QUICK_ACTION_IDS.has(link.id));
 
   useEffect(() => {
     if (isOpen) messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -35,14 +43,7 @@ export default function CollegeDostWidget() {
   const handleLanguageChange = (event) => {
     const selectedLanguage = event.target.value;
     setLanguage(selectedLanguage);
-    setMessages((current) => {
-      const updatedMessages = current.map((message, index) => (
-        index === 0 && message.role === 'assistant'
-          ? { ...message, text: getGuideCopy(selectedLanguage).welcome }
-          : message
-      ));
-      return updatedMessages;
-    });
+    setMessages([{ id: 0, role: 'assistant', text: getWelcomeMessage(selectedLanguage) }]);
   };
 
   const handleSubmit = async (event) => {
@@ -118,19 +119,16 @@ export default function CollegeDostWidget() {
         <section
           aria-labelledby="college-dost-title"
           aria-modal="false"
-          className="fixed inset-x-0 bottom-0 z-40 flex flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:inset-x-auto sm:bottom-20 sm:right-5 sm:w-[min(440px,calc(100vw-2rem))] sm:rounded-2xl"
+          className="fixed inset-x-0 bottom-0 z-40 flex h-[min(46rem,calc(100dvh-env(safe-area-inset-top)-0.5rem))] max-h-[calc(100dvh-env(safe-area-inset-top)-0.5rem)] flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:inset-x-auto sm:bottom-20 sm:right-5 sm:h-[min(42rem,calc(100dvh-7rem))] sm:max-h-[calc(100dvh-7rem)] sm:w-[min(440px,calc(100vw-2rem))] sm:rounded-2xl"
           role="dialog"
-          style={{
-            height: 'min(46rem, calc(100dvh - env(safe-area-inset-top) - 0.5rem))',
-            paddingBottom: 'env(safe-area-inset-bottom)'
-          }}
+          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
         >
           <header className="flex items-center justify-between gap-3 bg-[#0B523B] px-4 py-4 text-white sm:px-5">
             <div className="flex min-w-0 items-center gap-2.5">
               <img alt="College Dost AI emblem" className="h-12 w-12 shrink-0 rounded-full border-2 border-white/70 object-cover" src={collegeEmblem} />
               <div className="min-w-0">
                 <h2 id="college-dost-title" className="truncate text-base font-bold">College Dost AI</h2>
-                <p className="text-[11px] leading-snug text-emerald-100">Official Institutional Agent · Govt. Captain Ashfaq Shaheed Degree College, Tank</p>
+                <p className="text-[11px] leading-snug text-emerald-100">Official Institutional Agent | Govt. Captain Ashfaq Shaheed Degree College, Tank</p>
                 <p className="mt-1 flex items-center gap-1 text-[11px] text-emerald-100"><span className="h-2 w-2 rounded-full bg-emerald-300" /> Active</p>
                 <span className="mt-2 inline-flex max-w-full rounded-full border border-white/25 bg-white/10 px-2.5 py-1 text-[10px] leading-tight text-white/95">Connected to Official Admin Knowledge Base (Verified)</span>
               </div>
@@ -210,7 +208,7 @@ export default function CollegeDostWidget() {
             <div ref={messagesEndRef} />
           </div>
 
-          <nav aria-label={copy.quickLinks} className="flex flex-wrap gap-1.5 border-y border-slate-200 bg-slate-50 px-4 py-2.5 sm:px-5">
+          <nav aria-label={copy.quickLinks} className="flex flex-nowrap gap-1.5 overflow-x-auto border-y border-slate-200 bg-slate-50 px-4 py-2.5 sm:px-5">
             {quickLinks.map(renderLink)}
           </nav>
 

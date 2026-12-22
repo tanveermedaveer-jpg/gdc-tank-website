@@ -1656,7 +1656,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
         </header>
 
         {/* Content Body based on activeTab */}
-        <div key={activeTab} className="admin-content-enter p-6 space-y-6">
+        <div key={activeTab} className="admin-content-enter w-full min-w-0 space-y-6 p-4 sm:p-6">
           {adminDataError && (
             <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
               Local dashboard data is unavailable: {adminDataError}
@@ -2906,7 +2906,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
 
           {/* ---------------- SETTINGS TAB ---------------- */}
           {activeTab === 'settings' && (
-            <div className="w-full max-w-6xl mx-auto px-4 space-y-8">
+            <div className="w-full min-w-0 space-y-8">
 
               <form onSubmit={handleAccountSave} className="rounded-2xl border border-teal-200 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-900 sm:p-8">
                 <h2 className="text-lg font-bold text-slate-900 dark:text-white">Admin Account Settings</h2>

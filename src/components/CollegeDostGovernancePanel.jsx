@@ -21,19 +21,21 @@ import {
 } from '../lib/collegeDostGovernance';
 import { COLLEGE_KNOWLEDGE_STORE, KNOWLEDGE_CATEGORIES } from '../lib/collegeKnowledge';
 import { getCollegeDostRoleLabel } from '../lib/collegeDostRoles';
+import { isSupabaseConfigured } from '../lib/supabase';
 import {
-  approveGoogleDraft,
-  createGoogleDraft,
-  getGoogleAdminStore,
-  isGoogleBackendConfigured,
-  rejectGoogleDraft,
-  saveGoogleDraft
-} from '../services/googleBackendClient';
+  canFallbackToLocal,
+  createSupabaseGovernanceDraft,
+  getLocalGovernanceStore,
+  loadAdminGovernanceStore,
+  reviewSupabaseGovernanceDraft,
+  saveGovernanceScanRun,
+  saveSupabaseGovernanceDraft
+} from '../lib/supabaseGovernance';
 
 const fieldClass = 'w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white';
 const labelClass = 'mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300';
 const OPEN_DRAFT_STATUSES = new Set(['draft', 'pending_review', 'needs_revision']);
-const REMOTE_BACKEND_ENABLED = isGoogleBackendConfigured();
+const SUPABASE_ENABLED = isSupabaseConfigured;
 
 function emptyGovernanceStore() {
   return {
@@ -176,7 +178,7 @@ function GovernanceDraftEditor({ draft, onSave, onCancel, busy }) {
 
 export default function CollegeDostGovernancePanel() {
   const [store, setStore] = useState(() => (
-    REMOTE_BACKEND_ENABLED
+    SUPABASE_ENABLED
       ? emptyGovernanceStore()
       : {
         schemaVersion: COLLEGE_KNOWLEDGE_STORE.schemaVersion,
@@ -206,8 +208,7 @@ export default function CollegeDostGovernancePanel() {
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [adminToken, setAdminToken] = useState('');
-  const [activeAdminToken, setActiveAdminToken] = useState('');
+  const [storageMode, setStorageMode] = useState(SUPABASE_ENABLED ? 'Connecting to Supabase…' : 'Safe Local Mode (Fallback)');
 
   const handleStoreError = useCallback((storeError) => {
     console.error('Unable to load College Dost governance data:', storeError);
@@ -215,45 +216,54 @@ export default function CollegeDostGovernancePanel() {
   }, []);
 
   useEffect(() => {
-    if (!REMOTE_BACKEND_ENABLED) return subscribeCollegeKnowledgeStore(setStore, handleStoreError);
-    if (!activeAdminToken) {
-      setStore(emptyGovernanceStore());
-      setFindings([]);
-      setError('');
-      setNotice('');
-      return undefined;
+    if (!SUPABASE_ENABLED) {
+      setStorageMode('Safe Local Mode (Fallback)');
+      return subscribeCollegeKnowledgeStore(setStore, handleStoreError);
     }
-
     let active = true;
-    getGoogleAdminStore(activeAdminToken)
+    loadAdminGovernanceStore()
       .then((currentStore) => {
-        if (active) setStore(currentStore);
+        if (!active) return;
+        setStore(currentStore);
+        setStorageMode('Connected (Supabase)');
       })
-      .catch(handleStoreError);
+      .catch((storeError) => {
+        if (!active) return;
+        if (canFallbackToLocal(storeError)) {
+          setStore(getLocalGovernanceStore());
+          setStorageMode('Safe Local Mode (Fallback)');
+          setNotice('Supabase is unreachable. Governance is using the local fallback.');
+        } else handleStoreError(storeError);
+      });
     return () => {
       active = false;
     };
-  }, [activeAdminToken, handleStoreError]);
+  }, [handleStoreError]);
   useEffect(() => subscribeHomeContent(setPublicContent), []);
 
   const runReview = useCallback(async () => {
     setIsScanning(true);
     setError('');
     setNotice('Agent 1 audit scan is running…');
-    if (REMOTE_BACKEND_ENABLED && !activeAdminToken) {
-      setFindings([]);
-      setNotice('Enter the Google backend admin token to load and review remote knowledge.');
-      setIsScanning(false);
-      return;
-    }
     try {
-      const currentStore = REMOTE_BACKEND_ENABLED
-        ? await getGoogleAdminStore(activeAdminToken)
-        : getCollegeKnowledgeStore();
+      let currentStore;
+      let usingSupabase = SUPABASE_ENABLED;
+      if (SUPABASE_ENABLED) {
+        try {
+          currentStore = await loadAdminGovernanceStore();
+          setStorageMode('Connected (Supabase)');
+        } catch (loadError) {
+          if (!canFallbackToLocal(loadError)) throw loadError;
+          currentStore = getLocalGovernanceStore();
+          setStorageMode('Safe Local Mode (Fallback)');
+          usingSupabase = false;
+        }
+      } else currentStore = getLocalGovernanceStore();
       const reviewFindings = reviewCollegeContent({
         approvedKnowledge: currentStore.approvedKnowledge,
         publicContent
       });
+      if (usingSupabase) await saveGovernanceScanRun(reviewFindings);
       setStore(currentStore);
       setFindings(reviewFindings);
       const completedAt = new Date().toLocaleString();
@@ -266,7 +276,7 @@ export default function CollegeDostGovernancePanel() {
     } finally {
       setIsScanning(false);
     }
-  }, [activeAdminToken, publicContent]);
+  }, [publicContent, storageMode]);
 
   useEffect(() => {
     const handleReviewRequest = () => { void runReview(); };
@@ -275,14 +285,31 @@ export default function CollegeDostGovernancePanel() {
     return () => window.removeEventListener('casdct_governance_review_request', handleReviewRequest);
   }, [runReview]);
 
+  const performStoreMutation = async (remoteMutation, localMutation) => {
+    if (!SUPABASE_ENABLED) {
+      setStorageMode('Safe Local Mode (Fallback)');
+      return localMutation();
+    }
+    try {
+      const result = await remoteMutation();
+      setStorageMode('Connected (Supabase)');
+      return result;
+    } catch (mutationError) {
+      if (!canFallbackToLocal(mutationError)) throw mutationError;
+      setStorageMode('Safe Local Mode (Fallback)');
+      return localMutation();
+    }
+  };
+
   const handleCreateDraft = async (finding) => {
     setBusyId(finding.id);
     setError('');
     setNotice('');
     try {
-      const updatedStore = REMOTE_BACKEND_ENABLED
-        ? await createGoogleDraft(finding, activeAdminToken)
-        : await createKnowledgeDraftFromFinding(finding);
+      const updatedStore = await performStoreMutation(
+        () => createSupabaseGovernanceDraft(finding),
+        () => createKnowledgeDraftFromFinding(finding)
+      );
       setStore(updatedStore);
       setNotice('A blank draft was created. Add human-verified details and source evidence before approval.');
     } catch (createError) {
@@ -322,14 +349,16 @@ export default function CollegeDostGovernancePanel() {
     setError('');
     setNotice('Saving this record as a draft for human review…');
     try {
-      const createdStore = REMOTE_BACKEND_ENABLED
-        ? await createGoogleDraft(finding, activeAdminToken)
-        : await createKnowledgeDraftFromFinding(finding);
+      const createdStore = await performStoreMutation(
+        () => createSupabaseGovernanceDraft(finding),
+        () => createKnowledgeDraftFromFinding(finding)
+      );
       const draft = [...createdStore.pendingDrafts].reverse().find((item) => item.findingId === finding.id);
       if (!draft) throw new Error('The new draft was not returned by the governance store.');
-      const savedStore = REMOTE_BACKEND_ENABLED
-        ? await saveGoogleDraft(draft.id, form, activeAdminToken)
-        : await saveKnowledgeDraft(draft.id, form);
+      const savedStore = await performStoreMutation(
+        () => saveSupabaseGovernanceDraft(draft.id, form),
+        () => saveKnowledgeDraft(draft.id, form)
+      );
       setStore(savedStore);
       setIsAddRecordOpen(false);
       setNewRecord({ category: 'institution', title: '', keywords: '', contentEn: '', contentUr: '', contentPs: '', sourceTitle: '', sourceLocator: '', sourceCheckedAt: new Date().toISOString().slice(0, 10) });
@@ -348,9 +377,10 @@ export default function CollegeDostGovernancePanel() {
     setError('');
     setNotice('');
     try {
-      const updatedStore = REMOTE_BACKEND_ENABLED
-        ? await saveGoogleDraft(draftId, form, activeAdminToken)
-        : await saveKnowledgeDraft(draftId, form);
+      const updatedStore = await performStoreMutation(
+        () => saveSupabaseGovernanceDraft(draftId, form),
+        () => saveKnowledgeDraft(draftId, form)
+      );
       setStore(updatedStore);
       setEditingDraftId(null);
       setNotice('Draft saved for a separate human approval decision.');
@@ -367,9 +397,10 @@ export default function CollegeDostGovernancePanel() {
     setError('');
     setNotice('');
     try {
-      const updatedStore = REMOTE_BACKEND_ENABLED
-        ? await approveGoogleDraft(draftId, activeAdminToken)
-        : await approveKnowledgeDraft(draftId);
+      const updatedStore = await performStoreMutation(
+        () => reviewSupabaseGovernanceDraft(draftId, 'approve'),
+        () => approveKnowledgeDraft(draftId)
+      );
       setStore(updatedStore);
       setNotice('Human-approved knowledge was added to the guide knowledge base. No live page was published.');
     } catch (approveError) {
@@ -385,9 +416,10 @@ export default function CollegeDostGovernancePanel() {
     setError('');
     setNotice('');
     try {
-      const updatedStore = REMOTE_BACKEND_ENABLED
-        ? await rejectGoogleDraft(draftId, activeAdminToken)
-        : await rejectKnowledgeDraft(draftId);
+      const updatedStore = await performStoreMutation(
+        () => reviewSupabaseGovernanceDraft(draftId, 'reject'),
+        () => rejectKnowledgeDraft(draftId)
+      );
       setStore(updatedStore);
       setEditingDraftId(null);
       setNotice('Draft rejected. Approved knowledge and public pages were not changed.');
@@ -400,9 +432,9 @@ export default function CollegeDostGovernancePanel() {
   };
 
   const activeDrafts = store.pendingDrafts.filter((draft) => OPEN_DRAFT_STATUSES.has(draft.status));
-  const remoteNeedsToken = REMOTE_BACKEND_ENABLED && !activeAdminToken;
-  const canEditDrafts = !REMOTE_BACKEND_ENABLED || store.currentActor?.permissions?.canEditDrafts === true;
-  const canReviewDrafts = !REMOTE_BACKEND_ENABLED || store.currentActor?.permissions?.canReviewDrafts === true;
+  const remoteNeedsToken = SUPABASE_ENABLED && storageMode !== 'Safe Local Mode (Fallback)' && !store.currentActor;
+  const canEditDrafts = storageMode === 'Safe Local Mode (Fallback)' || store.currentActor?.permissions?.canEditDrafts === true;
+  const canReviewDrafts = storageMode === 'Safe Local Mode (Fallback)' || store.currentActor?.permissions?.canReviewDrafts === true;
 
   return (
     <div className="flex flex-col gap-4 text-slate-900">
@@ -412,7 +444,7 @@ export default function CollegeDostGovernancePanel() {
           <div><p className="text-xs font-semibold text-slate-700">Agent 1 governance review</p><p className="mt-1 text-[11px] text-slate-500">Read-only content audit · no public content is changed</p></div>
           <button id="governance-run-review" type="button" onClick={runReview} disabled={remoteNeedsToken || isScanning} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-teal-800 disabled:cursor-wait disabled:opacity-60"><RefreshCw className={isScanning ? 'animate-spin' : ''} size={15} />{isScanning ? 'Scanning…' : 'Run Agent 1 Audit Scan'}</button>
         </div>
-        {REMOTE_BACKEND_ENABLED ? (
+        {false ? (
           <div className="mt-4 space-y-3 rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs leading-relaxed text-sky-950 dark:border-sky-900 dark:bg-sky-950/30 dark:text-sky-100">
             <form
               className="flex flex-col gap-2 sm:flex-row sm:items-end"
@@ -468,7 +500,7 @@ export default function CollegeDostGovernancePanel() {
           </div>
         ) : (
           <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
-            This project stores governance data in this browser profile only. Existing client-side admin sign-in is not server-enforced; do not use this local workflow as a secure shared approval system or enter credentials, personal information, or examination results.
+            {storageMode}. Governance data is managed through the signed-in Supabase profile and database RLS when online.
           </div>
         )}
         {lastReviewedAt && <p className="mt-3 text-[11px] text-slate-400">Last reviewed: {lastReviewedAt}</p>}
@@ -481,7 +513,7 @@ export default function CollegeDostGovernancePanel() {
           ['Approved KB Records', store.approvedKnowledge.length, 'View All Records'],
           ['Pending Review Drafts', activeDrafts.length, 'Pending Approval'],
           ['Audit Log Entries', store.auditLog.length, 'Active Audit'],
-          ['Integration Status', REMOTE_BACKEND_ENABLED ? (activeAdminToken ? 'Sync Active' : 'Needs Connection') : 'Safe Local Mode', REMOTE_BACKEND_ENABLED ? 'Google Sheets' : 'Safe Sync Mode']
+          ['Integration Status', storageMode, storageMode === 'Connected (Supabase)' ? 'Live database with RLS' : 'Automatic offline fallback']
         ].map(([title, value, note]) => <article key={title} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-xs text-slate-500">{title}</p><p className="mt-2 text-lg font-bold">{value}</p><p className="mt-1 text-[11px] font-semibold text-emerald-700">{note}</p></article>)}
       </section>
 
@@ -491,7 +523,7 @@ export default function CollegeDostGovernancePanel() {
         <div className="overflow-x-auto"><table className="w-full min-w-[580px] text-left text-xs"><thead className="bg-slate-50 text-[10px] uppercase text-slate-500"><tr><th className="px-4 py-2">ID / Ref</th><th className="px-3 py-2">Category</th><th className="px-3 py-2">Title (EN / UR / PS)</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Last Updated</th></tr></thead><tbody className="divide-y divide-slate-100">{store.approvedKnowledge.slice(0, 8).map((entry) => <tr key={entry.id}><td className="px-4 py-2">{entry.id}</td><td className="px-3 py-2">{entry.category}</td><td className="max-w-[260px] truncate px-3 py-2 font-semibold">{entry.title}</td><td className="px-3 py-2 text-emerald-700">Verified</td><td className="whitespace-nowrap px-3 py-2 text-slate-500">{entry.updatedAt ? new Date(entry.updatedAt).toLocaleDateString() : '—'}</td></tr>)}</tbody></table></div>
       </section>
       <aside className="space-y-4">
-        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="text-sm font-bold">Google Sheets Sync & Knowledge Control</h3><div className={`mt-3 rounded-lg border px-3 py-2 text-xs font-semibold ${REMOTE_BACKEND_ENABLED && activeAdminToken ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-50 text-slate-600'}`}>{REMOTE_BACKEND_ENABLED ? (activeAdminToken ? 'Live sync connected' : 'Safe Sync Mode - connect with the governance token above') : 'Safe Sync Mode - Google Sheets is not configured'}</div><p className="mt-2 text-[11px] text-slate-500">Last audit activity: {lastReviewedAt || 'Not run this session'}</p></section>
+        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="text-sm font-bold">Supabase Governance Sync</h3><div className={`mt-3 rounded-lg border px-3 py-2 text-xs font-semibold ${storageMode === 'Connected (Supabase)' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>{storageMode}</div><p className="mt-2 text-[11px] text-slate-500">Last scan: {lastReviewedAt || 'Not run this session'}</p></section>
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="mb-3 text-sm font-bold">RBAC Boundaries & Agent Access Control</h3>{[['Public Visitor','Read-only approved knowledge and public pages.'],['Prospective Student','Admissions guidance and upload workflow.'],['Authenticated Student','Student resources and application access.'],['Faculty / Admin Staff','Review drafts; no self-approval.'],['Principal / System Admin','Approve verified knowledge and inspect audit logs.']].map(([role, detail]) => <div key={role} className="border-t border-slate-100 py-2 first:border-0 first:pt-0"><span className="rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-800">{role}</span><p className="mt-1 text-[11px] leading-relaxed text-slate-600">{detail}</p></div>)}</section>
       </aside>
       </div>

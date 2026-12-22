@@ -4,6 +4,9 @@ import { ArrowRight, Send, X } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { getCollegeDostReply, getGuideCopy, getQuickLinks, GUIDE_LANGUAGES } from '../lib/collegeDostGuide';
 import { getGuideReplyWithLocalFallback } from '../services/googleBackendClient';
+import { isSupabaseConfigured } from '../lib/supabase';
+import { canFallbackToLocal, loadVerifiedGovernanceKnowledge } from '../lib/supabaseGovernance';
+import { getCollegeKnowledgeStore } from '../lib/collegeDostGovernance.js';
 import collegeEmblem from '../assets/college-dost-agent-mark.svg';
 
 const MAX_MESSAGE_LENGTH = 500;
@@ -29,6 +32,9 @@ export default function CollegeDostWidget() {
   const [language, setLanguage] = useState(initialLanguage);
   const [isOpen, setIsOpen] = useState(false);
   const [input, setInput] = useState('');
+  const [approvedKnowledge, setApprovedKnowledge] = useState(() => (
+    isSupabaseConfigured ? [] : getCollegeKnowledgeStore().approvedKnowledge
+  ));
   const [messages, setMessages] = useState(() => [
     { id: 0, role: 'assistant', text: getWelcomeMessage(initialLanguage) }
   ]);
@@ -46,6 +52,19 @@ export default function CollegeDostWidget() {
   useEffect(() => {
     if (isOpen) inputRef.current?.focus();
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return undefined;
+    let active = true;
+    loadVerifiedGovernanceKnowledge()
+      .then((records) => { if (active) setApprovedKnowledge(records); })
+      .catch((error) => {
+        if (!active) return;
+        if (canFallbackToLocal(error)) setApprovedKnowledge(getCollegeKnowledgeStore().approvedKnowledge);
+        else setApprovedKnowledge([]);
+      });
+    return () => { active = false; };
+  }, []);
 
   const handleLanguageChange = (event) => {
     const selectedLanguage = event.target.value;
@@ -69,7 +88,7 @@ export default function CollegeDostWidget() {
       reply = await getGuideReplyWithLocalFallback(
         question,
         language,
-        () => getCollegeDostReply(question, language)
+        () => getCollegeDostReply(question, language, approvedKnowledge)
       );
       if (reply.backendUnavailable) {
         reply = {

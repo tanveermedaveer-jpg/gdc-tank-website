@@ -1607,14 +1607,14 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
           </div>
 
             <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
-              <button
+              {activeTab !== 'ai_governance' && <button
                 type="button"
                 onClick={headerAction.onClick}
                 className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-2"
               >
                 <HeaderActionIcon className="h-4 w-4" />
                 {headerAction.label}
-              </button>
+              </button>}
               <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-3 dark:border-slate-800 sm:border-l sm:border-t-0 sm:pl-3 sm:pt-0">
                 {activeTab === 'admissions' && (
                   <div className="relative">
@@ -2905,8 +2905,6 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
               </section>
             </div>
           )}
-
-          {activeTab === 'ai_governance' && <CollegeDostGovernancePanel />}
 
           {activeTab === 'notice_board' && <NoticeBoardAdmin showToast={showToast} />}
 

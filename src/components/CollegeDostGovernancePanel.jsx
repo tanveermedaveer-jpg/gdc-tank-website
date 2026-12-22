@@ -334,15 +334,16 @@ export default function CollegeDostGovernancePanel() {
   const canReviewDrafts = !REMOTE_BACKEND_ENABLED || store.currentActor?.permissions?.canReviewDrafts === true;
 
   return (
-    <div className="space-y-5">
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+    <div className="space-y-4 text-slate-900">
+      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex gap-3">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700 dark:bg-teal-950/50 dark:text-teal-300">
               <ShieldCheck className="h-5 w-5" />
             </span>
             <div>
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">AI Governance</h2>
+              <p className="text-xs font-semibold text-slate-500">AI Governance / Agent 1 Console</p>
+              <h2 className="text-lg font-bold text-slate-900">College Dost AI Governance Console</h2>
               <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                 Reviews approved knowledge, public route coverage, static announcement title/date metadata, and allow-listed homepage notice fields. Findings are recommendations, not new facts. Drafts never publish live pages and require verified source details plus a separate admin approval.
               </p>
@@ -355,7 +356,7 @@ export default function CollegeDostGovernancePanel() {
             disabled={remoteNeedsToken}
             className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-teal-800"
           >
-            <RefreshCw size={15} /> Review content
+            <RefreshCw size={15} /> Run Agent 1 Audit Scan
           </button>
         </div>
         {REMOTE_BACKEND_ENABLED ? (
@@ -420,10 +421,32 @@ export default function CollegeDostGovernancePanel() {
         {lastReviewedAt && <p className="mt-3 text-[11px] text-slate-400">Last reviewed: {lastReviewedAt}</p>}
       </section>
 
-      {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">{error}</p>}
-      {notice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">{notice}</p>}
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          ['Approved KB Records', store.approvedKnowledge.length, 'View All Records'],
+          ['Pending Review Drafts', activeDrafts.length, 'Pending Approval'],
+          ['Audit Log Entries', store.auditLog.length, 'Active Audit'],
+          ['Integration Status', REMOTE_BACKEND_ENABLED ? (activeAdminToken ? 'Sync Active' : 'Needs Connection') : 'Safe Local Mode', REMOTE_BACKEND_ENABLED ? 'Google Sheets' : 'Safe Sync Mode']
+        ].map(([title, value, note]) => <article key={title} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-xs text-slate-500">{title}</p><p className="mt-2 text-lg font-bold">{value}</p><p className="mt-1 text-[11px] font-semibold text-emerald-700">{note}</p></article>)}
+      </section>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+      <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(260px,0.8fr)]">
+      <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3"><div><h3 className="text-sm font-bold">Approved KB Records Management</h3><p className="mt-1 text-xs text-slate-500">Verified knowledge available to College Dost AI</p></div><button className="rounded-lg bg-emerald-700 px-3 py-2 text-[11px] font-bold text-white" onClick={() => { const drawer = document.getElementById('governance-findings'); if (drawer) { drawer.open = true; drawer.scrollIntoView({ behavior: 'smooth', block: 'center' }); } }} type="button">+ Add New Record</button></div>
+        <div className="overflow-x-auto"><table className="w-full min-w-[580px] text-left text-xs"><thead className="bg-slate-50 text-[10px] uppercase text-slate-500"><tr><th className="px-4 py-2">ID / Ref</th><th className="px-3 py-2">Category</th><th className="px-3 py-2">Title (EN / UR / PS)</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Last Updated</th></tr></thead><tbody className="divide-y divide-slate-100">{store.approvedKnowledge.slice(0, 8).map((entry) => <tr key={entry.id}><td className="px-4 py-2">{entry.id}</td><td className="px-3 py-2">{entry.category}</td><td className="max-w-[260px] truncate px-3 py-2 font-semibold">{entry.title}</td><td className="px-3 py-2 text-emerald-700">Verified</td><td className="whitespace-nowrap px-3 py-2 text-slate-500">{entry.updatedAt ? new Date(entry.updatedAt).toLocaleDateString() : '—'}</td></tr>)}</tbody></table></div>
+      </section>
+      <aside className="space-y-4">
+        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="text-sm font-bold">Google Sheets Sync & Knowledge Control</h3><div className={`mt-3 rounded-lg border px-3 py-2 text-xs font-semibold ${REMOTE_BACKEND_ENABLED && activeAdminToken ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-50 text-slate-600'}`}>{REMOTE_BACKEND_ENABLED ? (activeAdminToken ? 'Live sync connected' : 'Safe Sync Mode - connect with the governance token above') : 'Safe Sync Mode - Google Sheets is not configured'}</div><p className="mt-2 text-[11px] text-slate-500">Last audit activity: {lastReviewedAt || 'Not run this session'}</p></section>
+        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="mb-3 text-sm font-bold">RBAC Boundaries & Agent Access Control</h3>{[['Public Visitor','Read-only approved knowledge and public pages.'],['Prospective Student','Admissions guidance and upload workflow.'],['Authenticated Student','Student resources and application access.'],['Faculty / Admin Staff','Review drafts; no self-approval.'],['Principal / System Admin','Approve verified knowledge and inspect audit logs.']].map(([role, detail]) => <div key={role} className="border-t border-slate-100 py-2 first:border-0 first:pt-0"><span className="rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-800">{role}</span><p className="mt-1 text-[11px] leading-relaxed text-slate-600">{detail}</p></div>)}</section>
+      </aside>
+      </div>
+
+      {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
+      {notice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
+
+      <details id="governance-findings" className="rounded-xl border border-slate-200 bg-white shadow-sm">
+      <summary className="cursor-pointer px-4 py-3 text-sm font-bold">Audit findings & draft preparation ({findings.length})</summary>
+      <section className="border-t border-slate-100 p-4">
         <div className="mb-4 flex items-center justify-between gap-3">
           <div>
             <h3 className="font-bold text-slate-900 dark:text-white">Content review findings</h3>
@@ -477,8 +500,9 @@ export default function CollegeDostGovernancePanel() {
           </div>
         )}
       </section>
+      </details>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="mb-4 flex items-center justify-between gap-3">
           <div>
             <h3 className="font-bold text-slate-900 dark:text-white">Drafts requiring review</h3>

@@ -1,211 +1,332 @@
-import { describe, expect, it } from 'vitest';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { webcrypto } from 'node:crypto';
+import { DEFAULT_HOME_CONTENT } from './siteContentDefaults.js';
 import {
-  COLLEGE_KNOWLEDGE_SCHEMA_VERSION,
-  createInitialKnowledgeStore,
-  migrateKnowledgeStore
-} from '../data/collegeKnowledge.js';
-import { DEFAULT_ANNOUNCEMENTS } from '../data/defaultAnnouncements.js';
-import {
-  PERMISSIONS,
-  ROLES,
-  containsSensitivePattern,
-  hasPermission,
-  redactSensitiveText
-} from './collegeDostRbac.js';
-import {
-  archiveKnowledgeRecord,
-  createGovernanceDraft,
-  reviewGovernanceDraft,
-  runGovernanceAudit
+  approveKnowledgeDraft,
+  COLLEGE_KNOWLEDGE_LEGACY_STORAGE_KEY,
+  COLLEGE_KNOWLEDGE_STORAGE_KEY,
+  createKnowledgeDraftFromFinding,
+  getCollegeKnowledgeStore,
+  rejectKnowledgeDraft,
+  reviewCollegeContent,
+  saveKnowledgeDraft
 } from './collegeDostGovernance.js';
+import { getCollegeDostReply } from './collegeDostGuide.js';
+import {
+  configureLocalAdmin,
+  isLocalAdminConfigured,
+  signInAdmin,
+  signOutLocalAdmin
+} from './adminAuth.js';
 
-const validDraftPayload = {
-  category: 'scholarships_career_qec',
-  source: {
-    label: 'HED KP Scholarship Cell Notice',
-    documentRef: 'HED-KP-2026-09'
-  },
-  relatedRoutes: ['/all-announcements', '/contact'],
-  effectiveDate: '2026-09-01',
-  expiryDate: '2027-06-30',
-  languages: {
-    en: {
-      title: 'HED KP Scholarship Guidance',
-      summary: 'Check /all-announcements for official scholarship updates and contact the Scholarship Cell.',
-      details: 'Official scholarship circulars are posted on /all-announcements.'
-    },
-    ur: {
-      title: 'HED کے پی اسکالرشپ رہنمائی',
-      summary: 'اسکالرشپ کی تازہ معلومات کے لیے /all-announcements دیکھیں اور اسکالرشپ سیل سے رابطہ کریں۔',
-      details: 'سرکاری اسکالرشپ اعلانات /all-announcements پر شائع ہوتے ہیں۔'
-    },
-    ps: {
-      title: 'د HED KP بورسونو لارښود',
-      summary: 'د بورسونو رسمي خبرتیاوې په /all-announcements کې وګورئ.',
-      details: 'تایید شوي بورسونه په /all-announcements کې خپرېږي.'
-    }
-  }
+globalThis.crypto = webcrypto;
+const storage = new Map();
+globalThis.localStorage = {
+  getItem: (key) => storage.get(key) || null,
+  setItem: (key, value) => storage.set(key, value),
+  removeItem: (key) => storage.delete(key)
+};
+globalThis.window = {
+  localStorage: globalThis.localStorage,
+  dispatchEvent: () => true,
+  addEventListener: () => {},
+  removeEventListener: () => {}
 };
 
-describe('College Dost AI - Schema Migration, RBAC & Agent 1 Governance', () => {
-  it('migrates legacy v2 store safely to Schema v5 and logs migration', () => {
-    const legacyStore = {
-      version: 2,
-      approved: [
-        {
-          id: 'legacy-1',
-          category: 'contact',
-          title: 'Legacy Contact Info',
-          summary: 'Contact GDC Tank office.',
-          source: 'Legacy Portal',
-          status: 'approved',
-          approvedBy: 'Admin',
-          approvedAt: '2026-01-10T10:00:00Z'
-        }
-      ],
-      drafts: [],
-      audit: []
-    };
+async function signedInAdministrator() {
+  if (!isLocalAdminConfigured()) {
+    await configureLocalAdmin('Local Reviewer', 'test-local-passphrase-2026');
+  }
+  await signInAdmin('Local Reviewer', 'test-local-passphrase-2026');
+}
 
-    const migrated = migrateKnowledgeStore(legacyStore);
-    expect(migrated.version).toBe(COLLEGE_KNOWLEDGE_SCHEMA_VERSION);
-    expect(migrated.approvedKnowledge).toHaveLength(1);
-    expect(migrated.approvedKnowledge[0].languages.en.title).toBe('Legacy Contact Info');
-    expect(migrated.auditLog.some((e) => e.action === 'schema_migrated')).toBe(true);
+async function clearGovernanceData() {
+  storage.delete(COLLEGE_KNOWLEDGE_STORAGE_KEY);
+  await signedInAdministrator();
+}
+
+function draftForm(overrides = {}) {
+  return {
+    category: 'institution',
+    title: 'Reviewed test record',
+    keywords: 'governance test record',
+    contentEn: 'Verified English information.',
+    contentUr: 'Verified Urdu information.',
+    contentPs: 'Verified Pashto information.',
+    sourceId: 'human-review-source',
+    sourceKind: 'human_confirmation',
+    sourceTitle: 'Human confirmation',
+    sourceLocator: '/contact',
+    sourceCheckedAt: new Date().toISOString().slice(0, 10),
+    validFrom: '',
+    validUntil: '',
+    ...overrides
+  };
+}
+
+test('review flags an expired public date without copying page text', () => {
+  const findings = reviewCollegeContent({
+    approvedKnowledge: getCollegeKnowledgeStore().approvedKnowledge,
+    publicContent: DEFAULT_HOME_CONTENT,
+    now: new Date('2026-12-17T02:34:00.000Z')
   });
+  const finding = findings.find((item) => item.code === 'expired_public_date');
+  assert.equal(finding?.field, 'noticeBoard.deadlineEnglish');
+  assert.equal(JSON.stringify(finding).includes('July 2026'), false);
+  assert.equal(findings.some((item) => item.code === 'sensitive_content_skipped' && item.field === 'noticeBoard.summary'), false);
+});
 
-  it('detects yearless announcement dates, expired records, missing approvals, placeholder links, and contradictions', () => {
-    const store = createInitialKnowledgeStore();
-    store.approvedKnowledge.push({
-      id: 'kb-expired-bad',
-      category: 'notices',
-      languages: {
-        en: { title: 'Old Notice', summary: 'Expired summary', details: 'Expired details' },
-        ur: { title: '', summary: '', details: '' },
-        ps: { title: '', summary: '', details: '' }
+test('review distinguishes public result-portal metadata from individual exam-result data', () => {
+  const now = new Date('2026-12-17T02:34:00.000Z');
+  const portalFindings = reviewCollegeContent({
+    publicContent: {
+      noticeBoard: {
+        title: 'Examination results portal 2026',
+        summary: 'Public notice',
+        deadlineEnglish: '',
+        deadlineUrdu: ''
       },
-      source: { label: '', documentRef: '' },
-      relatedRoutes: ['/'],
-      downloads: [],
-      effectiveDate: '2025-01-01',
-      expiryDate: '2025-12-31',
-      status: 'approved',
-      approval: { approvedBy: '', approverRole: '', approvedAt: '', reviewNote: '' }
-    });
-
-    const report = runGovernanceAudit({
-      knowledgeStore: store,
-      announcements: DEFAULT_ANNOUNCEMENTS,
-      circulars: [{ id: 'c1', title: 'Sample Circular', url: '#' }],
-      settings: { phone: '0300-0000000', address: 'Different Address' },
-      today: new Date('2026-12-17T00:00:00Z')
-    });
-
-    const types = new Set(report.findings.map((f) => f.type));
-    expect(types.has('yearless_announcement_date')).toBe(true);
-    expect(types.has('stale_date')).toBe(true);
-    expect(types.has('incomplete_source')).toBe(true);
-    expect(types.has('missing_approval')).toBe(true);
-    expect(types.has('incomplete_translation')).toBe(true);
-    expect(types.has('placeholder_download_link')).toBe(true);
-    expect(types.has('potential_contradiction')).toBe(true);
+      tickerAnnouncements: []
+    },
+    publicAnnouncements: [],
+    now
   });
+  assert.equal(portalFindings.some((item) => item.code === 'sensitive_content_skipped'), false);
+  assert.equal(portalFindings.some((item) => item.code === 'unverified_public_date' && item.field === 'noticeBoard.title'), true);
+  assert.equal(JSON.stringify(portalFindings).includes('Examination results portal 2026'), false);
 
-  it('enforces Part 6 RBAC separation of duties between Content Editor and Authorized Approver', () => {
-    const store = createInitialKnowledgeStore();
-
-    expect(hasPermission(ROLES.PUBLIC_VISITOR, PERMISSIONS.CREATE_DRAFT)).toBe(false);
-    expect(hasPermission(ROLES.PROSPECTIVE_STUDENT, PERMISSIONS.VIEW_AUDIT_LOG)).toBe(false);
-    expect(hasPermission(ROLES.AUTHENTICATED_STUDENT, PERMISSIONS.CREATE_DRAFT)).toBe(false);
-    expect(hasPermission(ROLES.FACULTY, PERMISSIONS.CREATE_DRAFT)).toBe(true);
-    expect(hasPermission(ROLES.FACULTY, PERMISSIONS.APPROVE_DRAFT)).toBe(false);
-    expect(hasPermission(ROLES.CONTENT_EDITOR, PERMISSIONS.CREATE_DRAFT)).toBe(true);
-    expect(hasPermission(ROLES.CONTENT_EDITOR, PERMISSIONS.APPROVE_DRAFT)).toBe(false);
-    expect(hasPermission(ROLES.AUTHORIZED_APPROVER, PERMISSIONS.APPROVE_DRAFT)).toBe(true);
-    expect(hasPermission(ROLES.PRINCIPAL_ADMIN, PERMISSIONS.SYNC_EXTERNAL_SHEET)).toBe(true);
-
-    // Content Editor creates a pending draft (never auto-published)
-    const afterDraft = createGovernanceDraft(store, validDraftPayload, {
-      actor: 'Editor Ali',
-      actorRole: ROLES.CONTENT_EDITOR
-    });
-
-    expect(afterDraft.pendingDrafts).toHaveLength(1);
-    const createdId = afterDraft.pendingDrafts[0].id;
-    expect(afterDraft.approvedKnowledge.some((r) => r.id === createdId)).toBe(false);
-
-    // Content Editor CANNOT approve their own or any draft
-    expect(() =>
-      reviewGovernanceDraft(afterDraft, createdId, 'approved', {
-        reviewer: 'Editor Ali',
-        reviewerRole: ROLES.CONTENT_EDITOR,
-        reviewNote: 'Trying to self-approve'
-      })
-    ).toThrow(/RBAC_DENIED/);
-
-    // Authorized Approver MUST provide a review note
-    expect(() =>
-      reviewGovernanceDraft(afterDraft, createdId, 'approved', {
-        reviewer: 'Approver Khan',
-        reviewerRole: ROLES.AUTHORIZED_APPROVER,
-        reviewNote: ''
-      })
-    ).toThrow(/REVIEW_NOTE_REQUIRED/);
-
-    // Authorized Approver approves draft into approvedKnowledge and writes audit entry
-    const afterApproval = reviewGovernanceDraft(afterDraft, createdId, 'approved', {
-      reviewer: 'Approver Khan',
-      reviewerRole: ROLES.AUTHORIZED_APPROVER,
-      reviewNote: 'Verified against official HED circular'
-    });
-
-    const promotedId = createdId.replace(/^draft-/, 'kb-');
-    expect(afterApproval.approvedKnowledge.some((r) => r.id === promotedId && r.status === 'approved')).toBe(true);
-    expect(afterApproval.pendingDrafts[0].reviewStatus).toBe('approved');
-    expect(afterApproval.auditLog[0].action).toBe('draft_approved');
-
-    // Authorized Approver can archive an approved record
-    const afterArchive = archiveKnowledgeRecord(afterApproval, promotedId, {
-      actor: 'Approver Khan',
-      actorRole: ROLES.AUTHORIZED_APPROVER,
-      reason: 'Session ended'
-    });
-    expect(afterArchive.approvedKnowledge.find((r) => r.id === promotedId)?.status).toBe('archived');
+  const privateResultFindings = reviewCollegeContent({
+    publicContent: {
+      noticeBoard: {
+        title: 'Student marks: 98',
+        summary: 'Public notice',
+        deadlineEnglish: '',
+        deadlineUrdu: ''
+      },
+      tickerAnnouncements: []
+    },
+    publicAnnouncements: [],
+    now
   });
+  assert.equal(privateResultFindings.some((item) => item.code === 'sensitive_content_skipped'), true);
+  assert.equal(JSON.stringify(privateResultFindings).includes('Student marks: 98'), false);
 
-  it('rejects drafts missing EN/UR/PS translations or containing sensitive secrets', () => {
-    const store = createInitialKnowledgeStore();
-
-    expect(() =>
-      createGovernanceDraft(
-        store,
-        {
-          ...validDraftPayload,
-          languages: {
-            ...validDraftPayload.languages,
-            ps: { title: '', summary: '' }
-          }
-        },
-        { actor: 'Editor', actorRole: ROLES.CONTENT_EDITOR }
-      )
-    ).toThrow(/INVALID_DRAFT/);
-
-    const fakeKey = ['AIza', 'SyDummySecretKey123456789012345'].join('');
-    expect(containsSensitivePattern(fakeKey)).toBe(true);
-    expect(redactSensitiveText(`Using key ${fakeKey}`)).toBe('Using key [REDACTED]');
-
-    expect(() =>
-      createGovernanceDraft(
-        store,
-        {
-          ...validDraftPayload,
-          languages: {
-            ...validDraftPayload.languages,
-            en: { title: 'Leak', summary: `api_key=${fakeKey}` }
-          }
-        },
-        { actor: 'Editor', actorRole: ROLES.CONTENT_EDITOR }
-      )
-    ).toThrow(/sensitive patterns/i);
+  const namedResultFindings = reviewCollegeContent({
+    publicContent: {
+      noticeBoard: {
+        title: 'Exam result for Ali Ahmed',
+        summary: 'Public notice',
+        deadlineEnglish: '',
+        deadlineUrdu: ''
+      },
+      tickerAnnouncements: []
+    },
+    publicAnnouncements: [],
+    now
   });
+  assert.equal(namedResultFindings.some((item) => item.code === 'sensitive_content_skipped'), true);
+  assert.equal(JSON.stringify(namedResultFindings).includes('Ali Ahmed'), false);
+
+  const makeEntry = (id, text) => ({
+    id,
+    category: 'institution',
+    title: 'College hours',
+    keywords: ['college hours'],
+    content: { en: text, ur: 'Verified hours.', ps: 'Verified hours.' },
+    sources: [{ id: `${id}-source`, kind: 'official_notice', title: 'Old notice', locator: '/home', checkedAt: '2024-01-01T00:00:00.000Z' }],
+    approval: { approvedBy: 'Reviewer', approvedAt: now.toISOString() },
+    validity: { validFrom: null, validUntil: null, checkedAt: now.toISOString() }
+  });
+  const findings = reviewCollegeContent({
+    approvedKnowledge: [makeEntry('hours-one', 'The office opens at eight.'), makeEntry('hours-two', 'The office opens at nine.')],
+    now
+  });
+  assert.equal(findings.some((item) => item.code === 'stale_source'), true);
+  assert.equal(findings.some((item) => item.code === 'potential_conflict'), true);
+  assert.equal(JSON.stringify(findings).includes('opens at'), false);
+});
+
+test('review flags missing public knowledge categories and yearless announcement dates without copying titles', () => {
+  const findings = reviewCollegeContent({
+    approvedKnowledge: [],
+    publicAnnouncements: [{ id: 1, title: 'Scholarship deadline Sept 10', date: 'AUG 10' }],
+    now: new Date('2026-12-17T02:34:00.000Z')
+  });
+  const missingCategories = findings
+    .filter((item) => item.code === 'missing_category_knowledge')
+    .map((item) => item.category);
+  assert.deepEqual(missingCategories, [
+    'announcements',
+    'faculty',
+    'examinations',
+    'programs',
+    'downloads',
+    'library',
+    'scholarships',
+    'careers',
+    'quality_assurance'
+  ]);
+  assert.equal(findings.some((item) => item.code === 'ambiguous_public_date'), true);
+  assert.equal(JSON.stringify(findings).includes('Scholarship deadline Sept 10'), false);
+  assert.equal(findings.find((item) => item.category === 'quality_assurance')?.route, null);
+});
+
+test('version 4 browser knowledge migrates in memory without dropping existing records', async () => {
+  await clearGovernanceData();
+  storage.set(COLLEGE_KNOWLEDGE_LEGACY_STORAGE_KEY, JSON.stringify({
+    schemaVersion: 4,
+    approvedKnowledge: [],
+    pendingDrafts: [],
+    auditLog: []
+  }));
+  const store = getCollegeKnowledgeStore();
+  assert.equal(store.schemaVersion, 5);
+  assert.equal(store.approvedKnowledge.length, 4);
+  assert.equal(storage.has(COLLEGE_KNOWLEDGE_LEGACY_STORAGE_KEY), true);
+});
+
+test('topic guides use existing routes and explicitly flag unapproved services', () => {
+  const faculty = getCollegeDostReply('faculty directory', 'en', []);
+  assert.match(faculty.text, /approved staff-profile record/);
+  assert.ok(faculty.links.some((link) => link.href === '/faculty'));
+
+  const exams = getCollegeDostReply('exam results portal guide', 'en', []);
+  assert.match(exams.text, /approved direct results-portal link/);
+  assert.ok(exams.links.some((link) => link.href === '/examination'));
+  assert.ok(exams.links.some((link) => link.href === '/merit-list'));
+  assert.equal(exams.links.some((link) => /^https?:/.test(link.href)), false);
+
+  const library = getCollegeDostReply('digital library', 'ur', []);
+  assert.match(library.text, /ڈیجیٹل لائبریری/);
+  assert.ok(library.links.some((link) => link.href === '/facilities'));
+  assert.equal(library.links.some((link) => link.href === '/library'), false);
+
+  const qec = getCollegeDostReply('QEC reports', 'ps', []);
+  assert.match(qec.text, /QEC/);
+  assert.ok(qec.links.some((link) => link.href === '/about/vision'));
+  assert.equal(qec.links.some((link) => link.href.toLowerCase().includes('qec')), false);
+});
+
+test('individual result queries are never answered with a result or status confirmation', () => {
+  const reply = getCollegeDostReply('check my exam result', 'en', []);
+  assert.match(reply.text, /can’t access or verify individual examination results/);
+  assert.ok(reply.links.some((link) => link.href === '/examination'));
+  assert.equal(reply.text.toLowerCase().includes('received'), false);
+});
+
+test('approved result-portal guidance can be stored without accepting individual result data', async () => {
+  await clearGovernanceData();
+  const finding = reviewCollegeContent({ approvedKnowledge: [] })
+    .find((item) => item.code === 'missing_category_knowledge' && item.category === 'examinations');
+  const created = await createKnowledgeDraftFromFinding(finding);
+  const draft = created.pendingDrafts.find((item) => item.findingId === finding.id);
+  assert.equal(draft.proposedEntry.category, 'examinations');
+  await assert.doesNotReject(saveKnowledgeDraft(draft.id, draftForm({
+    category: 'examinations',
+    title: 'Public results portal guidance',
+    keywords: 'results portal guidance',
+    contentEn: 'Use the approved examination guidance page.',
+    contentUr: 'منظور شدہ امتحانی رہنمائی صفحہ استعمال کریں۔',
+    contentPs: 'د منظور شوې ازموینې لارښوونې پاڼه وکاروئ.'
+  })));
+});
+
+test('a current approved category record is used for topic guidance', () => {
+  const checkedAt = new Date().toISOString();
+  const entry = {
+    id: 'public-exam-navigation',
+    category: 'examinations',
+    title: 'Examination results portal guidance',
+    keywords: ['results portal guidance'],
+    content: {
+      en: 'Use the approved examination guidance page.',
+      ur: 'منظور شدہ امتحانی رہنمائی صفحہ استعمال کریں۔',
+      ps: 'د منظور شوې ازموینې لارښوونې پاڼه وکاروئ.'
+    },
+    sources: [{
+      id: 'exam-guide-source',
+      kind: 'official_notice',
+      title: 'Approved examination guide',
+      locator: '/examination',
+      checkedAt
+    }],
+    approval: { approvedBy: 'College reviewer', approvedAt: checkedAt },
+    validity: { validFrom: null, validUntil: null, checkedAt }
+  };
+  const reply = getCollegeDostReply('results portal guidance', 'en', [entry]);
+  assert.equal(reply.text, entry.content.en);
+  assert.ok(reply.links.some((link) => link.href === '/examination'));
+  assert.deepEqual(reply.sources, ['Approved examination guide']);
+});
+
+test('human approval adds sourced knowledge for Agent 2 and audits metadata only', async () => {
+  await clearGovernanceData();
+  const findings = reviewCollegeContent({
+    approvedKnowledge: getCollegeKnowledgeStore().approvedKnowledge,
+    publicContent: DEFAULT_HOME_CONTENT,
+    now: new Date('2026-12-17T02:34:00.000Z')
+  });
+  const finding = findings.find((item) => item.code === 'expired_public_date');
+  const created = await createKnowledgeDraftFromFinding(finding);
+  const draft = created.pendingDrafts.find((item) => item.findingId === finding.id);
+  assert.equal(draft.status, 'draft');
+  assert.equal(draft.proposedEntry.content.en, '');
+  assert.equal(created.auditLog[0].actorType, 'agent1');
+  assert.equal(created.auditLog[0].initiatedBy.id, 'Local Reviewer');
+
+  await saveKnowledgeDraft(draft.id, draftForm());
+  const approved = await approveKnowledgeDraft(draft.id);
+  const storedEntry = approved.approvedKnowledge.find((entry) => entry.title === 'Reviewed test record');
+  assert.equal(storedEntry.approval.approvedBy, 'Local Reviewer');
+  assert.equal(approved.pendingDrafts.find((item) => item.id === draft.id).status, 'approved');
+  assert.equal(approved.auditLog.at(-1).actorRole, 'admin');
+  assert.ok(approved.auditLog.at(-1).occurredAt);
+  assert.equal(approved.auditLog.at(-1).sources[0].locator, '/contact');
+  assert.equal(JSON.stringify(approved.auditLog).includes('Verified English information.'), false);
+  assert.match(getCollegeDostReply('governance test record', 'en').text, /Verified English information\./);
+});
+
+test('restricted draft content is rejected without being written to audit', async () => {
+  await clearGovernanceData();
+  const finding = reviewCollegeContent({
+    publicContent: DEFAULT_HOME_CONTENT,
+    now: new Date('2026-12-17T02:34:00.000Z')
+  }).find((item) => item.code === 'expired_public_date');
+  const created = await createKnowledgeDraftFromFinding(finding);
+  const draft = created.pendingDrafts.find((item) => item.findingId === finding.id);
+  await assert.rejects(
+    saveKnowledgeDraft(draft.id, draftForm({ contentEn: 'api_key=SECRET_VALUE' })),
+    /restricted/
+  );
+  assert.equal(JSON.stringify(getCollegeKnowledgeStore().auditLog).includes('SECRET_VALUE'), false);
+});
+
+test('approval requires an authenticated admin and a complete human-authored draft', async () => {
+  await clearGovernanceData();
+  const finding = reviewCollegeContent({
+    publicContent: DEFAULT_HOME_CONTENT,
+    now: new Date('2026-12-17T02:34:00.000Z')
+  }).find((item) => item.code === 'expired_public_date');
+  const created = await createKnowledgeDraftFromFinding(finding);
+  const draft = created.pendingDrafts.find((item) => item.findingId === finding.id);
+  await signOutLocalAdmin();
+  await assert.rejects(approveKnowledgeDraft(draft.id), /authenticated college administrator/);
+  await signedInAdministrator();
+  await assert.rejects(approveKnowledgeDraft(draft.id), /verified English, Urdu, and Pashto/);
+  assert.equal(getCollegeKnowledgeStore().approvedKnowledge.some((entry) => entry.id === draft.proposedEntry.id), false);
+});
+
+test('rejected drafts remain in history and do not enter approved knowledge', async () => {
+  await clearGovernanceData();
+  const finding = reviewCollegeContent({
+    publicContent: DEFAULT_HOME_CONTENT,
+    now: new Date('2026-12-17T02:34:00.000Z')
+  }).find((item) => item.code === 'expired_public_date');
+  const created = await createKnowledgeDraftFromFinding(finding);
+  const draft = created.pendingDrafts.find((item) => item.findingId === finding.id);
+  const rejected = await rejectKnowledgeDraft(draft.id);
+  assert.equal(rejected.pendingDrafts.find((item) => item.id === draft.id).status, 'rejected');
+  assert.equal(rejected.approvedKnowledge.some((entry) => entry.id === draft.proposedEntry.id), false);
+  assert.equal(rejected.auditLog.at(-1).approvalStatus, 'rejected');
 });

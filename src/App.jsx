@@ -104,6 +104,8 @@ function AppContent() {
         </Routes>
       </main>
 
+      {!isAdminRoute && <CollegeDostWidget />}
+
       {/* Global Footer - Har page par aayega */}
       {!isAdminRoute && <Footer compact={isNoticeBoard} />}
 

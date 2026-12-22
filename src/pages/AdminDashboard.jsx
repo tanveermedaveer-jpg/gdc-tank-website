@@ -6,7 +6,7 @@ import {
   GraduationCap, CheckCircle, XCircle, Plus, Trash2, AlertTriangle, ClipboardList, FileUp,
   Moon, Sun, UserCheck, RefreshCw, Edit3,
   Upload, Megaphone, ExternalLink, TrendingUp, TrendingDown, Minus, CalendarDays,
-  BarChart3, CircleDollarSign, Bot
+  BarChart3, CircleDollarSign, ShieldCheck, Bot
 } from 'lucide-react';
 
 import principalImg from '../assets/principal.jpg';
@@ -1323,8 +1323,12 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
       icon: Megaphone,
       onClick: () => document.getElementById('notice-board-publish-form')?.requestSubmit()
     },
+    ai_governance: {
+      label: 'Review Content',
+      icon: ShieldCheck,
+      onClick: () => window.dispatchEvent(new Event('casdct_governance_review_request'))
+    },
     settings: { label: 'Save Settings', icon: Check, onClick: () => settingsFormRef.current?.requestSubmit() },
-    ai_governance: { label: 'Help & Support', icon: HelpCircle, onClick: () => handleTabSelect('help') },
     help: { label: 'Dashboard', icon: LayoutGrid, onClick: () => handleTabSelect('dashboard') }
   };
   const headerAction = headerActions[activeTab] || headerActions.dashboard;
@@ -1529,6 +1533,14 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
             >
               <Megaphone className="w-5 h-5 text-amber-400" />
               <span>Entry Notice Board &amp; Ticker</span>
+            </button>
+
+            <button
+              onClick={() => handleTabSelect('ai_governance')}
+              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-left ${activeTab === 'ai_governance' ? 'bg-[#13485b] text-white font-semibold shadow-md' : 'text-slate-300 hover:bg-[#0a3345] hover:text-white'}`}
+            >
+              <ShieldCheck className="w-5 h-5 text-cyan-300" />
+              <span>AI Governance</span>
             </button>
 
             <button
@@ -2893,6 +2905,8 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
               </section>
             </div>
           )}
+
+          {activeTab === 'ai_governance' && <CollegeDostGovernancePanel />}
 
           {activeTab === 'notice_board' && <NoticeBoardAdmin showToast={showToast} />}
 

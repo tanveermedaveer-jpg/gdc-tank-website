@@ -8,7 +8,8 @@
     "build": "node node_modules/vite/bin/vite.js build",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",
-    "test": "vitest run",
+    "test": "node --test integrations/google-apps-script/Code.test.js src/lib/adminAuth.test.js src/lib/collegeDostGovernance.test.js src/lib/collegeDostGuide.test.js src/services/googleBackendClient.test.js",
+    "test:vitest": "vitest run src/lib/collegeDostRbac.test.js",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -33,7 +34,6 @@
     "tailwindcss": "^4.3.3",
     "typescript": "^7.1.2",
     "vite": "^8.2.0",
-    "vitest": "^5.1.2",
     "vitest": "^5.1.2"
   },
   "overrides": {}

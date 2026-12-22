@@ -3,92 +3,84 @@ import { getCollegeKnowledgeStore } from './collegeDostGovernance.js';
 
 const EMPTY_STORE = { schemaVersion: 5, approvedKnowledge: [], pendingDrafts: [], auditLog: [] };
 const NETWORK_ERROR_CODES = new Set(['FETCH_ERROR', 'NETWORK_ERROR', 'TIMEOUT']);
+const DRAFT_STATUSES = new Set(['draft', 'pending_review', 'pending', 'approved', 'rejected', 'published']);
 
 export function canFallbackToLocal(error) {
   return !isSupabaseConfigured || NETWORK_ERROR_CODES.has(error?.code) ||
     /failed to fetch|network|timed? ?out|connection refused/i.test(error?.message || '');
 }
 
-function parsePayload(row) {
-  const value = row?.payload ?? row?.record_data ?? row?.draft_data ?? row?.data;
-  if (value && typeof value === 'object' && !Array.isArray(value)) return value;
-  if (typeof value === 'string') {
-    try { return JSON.parse(value); } catch { return {}; }
-  }
-  return {};
-}
-
-function stringValue(...values) {
-  return values.find((value) => typeof value === 'string') || '';
-}
+const asObject = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+const stringValue = (...values) => values.find((value) => typeof value === 'string') || '';
 
 function mapKnowledgeRecord(row) {
-  const payload = parsePayload(row);
-  const content = payload.content || {};
-  const title = stringValue(payload.title, row.title_en, row.title);
-  const sourceTitle = stringValue(payload.sources?.[0]?.title, row.source_label, 'Official College Record');
-  const sourceLocator = stringValue(payload.sources?.[0]?.locator, row.source_document_ref, '/');
-  const updatedAt = stringValue(row.updated_at, row.created_at, payload.updatedAt, new Date().toISOString());
+  const payload = asObject(row.payload);
+  const content = asObject(payload.content);
+  const title = stringValue(row.title, row.content_en, payload.title);
+  const updatedAt = row.updated_at || row.created_at || new Date().toISOString();
+  const sources = Array.isArray(payload.sources) && payload.sources.length ? payload.sources : [{
+    id: `source-${row.id}`,
+    kind: 'official_document',
+    title: row.source_label || 'Official College Record',
+    locator: row.source_document_ref || row.source_url || '/',
+    checkedAt: row.source_checked_date || updatedAt
+  }];
   return {
     ...payload,
-    id: String(row.id ?? payload.id ?? ''),
-    category: stringValue(row.category, payload.category, 'institution'),
+    id: String(row.id),
+    refKey: row.ref_key,
     title,
-    keywords: Array.isArray(payload.keywords) ? payload.keywords : title.toLowerCase().split(/\W+/).filter(Boolean),
+    category: row.category || 'institution',
+    keywords: Array.isArray(row.keywords) ? row.keywords : [],
     content: {
-      en: stringValue(content.en, row.summary_en, row.content_en, row.title_en),
-      ur: stringValue(content.ur, row.summary_ur, row.content_ur, row.title_ur),
-      ps: stringValue(content.ps, row.summary_ps, row.content_ps, row.title_ps)
+      en: stringValue(row.content_en, row.summary_en, content.en),
+      ur: stringValue(row.content_ur, row.summary_ur, content.ur),
+      ps: stringValue(row.content_ps, row.summary_ps, content.ps)
     },
-    audiences: Array.isArray(payload.audiences) ? payload.audiences : [],
-    routes: Array.isArray(payload.routes) ? payload.routes : [],
-    links: Array.isArray(payload.links) ? payload.links : [],
-    sources: Array.isArray(payload.sources) && payload.sources.length ? payload.sources : [{
-      id: `source-${row.id}`,
-      kind: 'official_document',
-      title: sourceTitle,
-      locator: sourceLocator,
-      checkedAt: updatedAt
-    }],
-    uploadGuidance: payload.uploadGuidance ?? null,
-    validity: payload.validity || { validFrom: null, validUntil: null, checkedAt: updatedAt },
-    approval: payload.approval || { approvedBy: row.approved_by || 'College Administration', approvedAt: updatedAt, note: '' },
+    sources,
+    validity: payload.validity || { validFrom: null, validUntil: null, checkedAt: row.source_checked_date || updatedAt },
+    approval: payload.approval || { approvedBy: 'College Administration', approvedAt: updatedAt, note: '' },
     updatedAt
   };
 }
 
 function mapDraft(row) {
-  const payload = parsePayload(row);
-  if (payload.proposedEntry) return { ...payload, id: String(row.id ?? payload.id), status: row.status || payload.status };
-  const entry = mapKnowledgeRecord(row);
+  const payload = asObject(row.payload);
+  const proposedEntry = payload.proposedEntry || {
+    ...mapKnowledgeRecord(row),
+    title: row.title || '',
+    content: { en: row.content_en || '', ur: row.content_ur || '', ps: row.content_ps || '' }
+  };
   return {
-    id: String(row.id ?? payload.id ?? ''),
-    findingId: row.finding_id || payload.findingId || null,
-    proposedEntry: { ...entry, title: stringValue(row.title_en, entry.title) },
-    createdBy: row.created_by || payload.createdBy || 'human',
-    createdAt: row.created_at || payload.createdAt || new Date().toISOString(),
-    changeReason: row.change_reason || payload.changeReason || 'manual_record',
-    sources: entry.sources,
-    status: row.status || payload.status || 'draft',
-    review: payload.review || { reviewedBy: null, reviewedAt: null, note: '' }
+    ...payload,
+    id: String(row.id),
+    refKey: row.ref_key,
+    findingId: row.finding_id,
+    proposedEntry,
+    createdBy: payload.createdBy || row.created_by || 'admin',
+    createdAt: row.created_at,
+    changeReason: row.change_reason || '',
+    status: row.status,
+    review: payload.review || { reviewedBy: null, reviewedAt: null, note: row.notes || '' }
   };
 }
 
 function mapAudit(row) {
-  const details = parsePayload(row);
+  const details = asObject(row.details);
+  const metadata = asObject(row.metadata);
   return {
     id: String(row.id),
-    actorType: details.actorType || 'human',
-    actorId: String(row.actor_id || details.actorId || 'admin'),
-    actorRole: String(row.actor_role || details.actorRole || 'admin'),
-    action: String(row.action || 'governance_action'),
-    approvalStatus: details.approvalStatus || 'not_applicable',
-    entityType: details.entityType || 'governance_record',
-    entityId: String(details.entityId || ''),
-    occurredAt: row.created_at || details.occurredAt || new Date().toISOString(),
-    changedFields: Array.isArray(details.changedFields) ? details.changedFields : [],
-    sources: Array.isArray(details.sources) ? details.sources : [],
-    summary: String(details.summary || '')
+    actorType: metadata.actorType || 'human',
+    actorId: String(row.actor_id || 'admin'),
+    actorRole: metadata.actorRole || 'admin',
+    action: row.action || row.action_type || 'governance_action',
+    approvalStatus: metadata.approvalStatus || 'not_applicable',
+    entityType: metadata.entityType || 'governance_record',
+    entityId: String(metadata.entityId || ''),
+    occurredAt: row.created_at,
+    changedFields: Array.isArray(metadata.changedFields) ? metadata.changedFields : [],
+    sources: Array.isArray(metadata.sources) ? metadata.sources : [],
+    summary: row.summary || details.summary || metadata.summary || ''
   };
 }
 
@@ -118,49 +110,53 @@ export async function loadAdminGovernanceStore() {
     supabase.from('governance_audit_logs').select('*').order('created_at', { ascending: false }).limit(200)
   ]);
   for (const result of [recordsResult, draftsResult, auditResult]) if (result.error) throw result.error;
-  const store = {
+  return {
     ...EMPTY_STORE,
     currentActor: { id: user.id, role: user.role, permissions: { canEditDrafts: true, canReviewDrafts: user.role === 'admin' } },
     approvedKnowledge: (recordsResult.data || []).filter((row) => row.status === 'Verified').map(mapKnowledgeRecord),
     pendingDrafts: (draftsResult.data || []).map(mapDraft),
     auditLog: (auditResult.data || []).map(mapAudit)
   };
-  return store;
 }
 
-function draftColumns(draft, status = draft.status) {
+function draftPayload(draft, status = draft.status) {
   const entry = draft.proposedEntry || {};
   const source = entry.sources?.[0] || draft.sources?.[0] || {};
+  const content = entry.content || {};
   return {
     finding_id: draft.findingId || null,
+    title: entry.title || '',
     category: entry.category || 'institution',
-    title_en: entry.title || '',
-    title_ur: entry.titleUr || '',
-    title_ps: entry.titlePs || '',
-    summary_en: entry.content?.en || '',
-    summary_ur: entry.content?.ur || '',
-    summary_ps: entry.content?.ps || '',
-    source_label: source.title || '',
-    source_document_ref: source.locator || '',
     status,
-    payload: draft,
-    created_by: draft.createdBy || 'human',
-    change_reason: draft.changeReason || 'manual_record'
+    content_en: content.en || '',
+    content_ur: content.ur || '',
+    content_ps: content.ps || '',
+    summary_en: content.en || '',
+    summary_ur: content.ur || '',
+    summary_ps: content.ps || '',
+    keywords: Array.isArray(entry.keywords) ? entry.keywords : [],
+    notes: draft.review?.note || '',
+    change_reason: draft.changeReason || '',
+    source_label: source.title || '',
+    source_url: /^https:\/\//i.test(source.locator || '') ? source.locator : '',
+    source_document_ref: source.locator || '',
+    source_checked_date: source.checkedAt ? source.checkedAt.slice(0, 10) : null,
+    payload: { ...draft, status }
   };
 }
 
 function formToDraft(draft, form) {
-  const now = new Date().toISOString();
-  const entry = {
+  const checkedAt = form.sourceCheckedAt ? new Date(`${form.sourceCheckedAt}T00:00:00`).toISOString() : null;
+  const proposedEntry = {
     ...draft.proposedEntry,
     category: form.category,
     title: form.title.trim(),
     keywords: form.keywords.split(',').map((word) => word.trim()).filter(Boolean),
     content: { en: form.contentEn.trim(), ur: form.contentUr.trim(), ps: form.contentPs.trim() },
-    sources: [{ id: form.sourceId, kind: form.sourceKind, title: form.sourceTitle.trim(), locator: form.sourceLocator.trim(), checkedAt: form.sourceCheckedAt ? new Date(`${form.sourceCheckedAt}T00:00:00`).toISOString() : null }],
-    validity: { validFrom: null, validUntil: null, checkedAt: form.sourceCheckedAt ? new Date(`${form.sourceCheckedAt}T00:00:00`).toISOString() : null }
+    sources: [{ id: form.sourceId || `source-${draft.id}`, kind: form.sourceKind || 'human_confirmation', title: form.sourceTitle.trim(), locator: form.sourceLocator.trim(), checkedAt }],
+    validity: { validFrom: null, validUntil: null, checkedAt }
   };
-  return { ...draft, proposedEntry: entry, sources: entry.sources, status: 'pending_review', updatedAt: now };
+  return { ...draft, proposedEntry, sources: proposedEntry.sources, status: 'pending_review', updatedAt: new Date().toISOString() };
 }
 
 export async function createSupabaseGovernanceDraft(finding) {
@@ -168,76 +164,96 @@ export async function createSupabaseGovernanceDraft(finding) {
   const timestamp = new Date().toISOString();
   const draft = {
     findingId: finding.id,
-    proposedEntry: { category: finding.category || 'institution', title: '', titleUr: '', titlePs: '', keywords: [], content: { en: '', ur: '', ps: '' }, sources: [finding.source], validity: { validFrom: null, validUntil: null, checkedAt: finding.source?.checkedAt || null } },
+    proposedEntry: { category: finding.category || 'institution', title: '', keywords: [], content: { en: '', ur: '', ps: '' }, sources: [finding.source], validity: { validFrom: null, validUntil: null, checkedAt: finding.source?.checkedAt || null } },
     createdBy: user.id,
     createdAt: timestamp,
-    changeReason: finding.code,
+    changeReason: finding.code || 'manual_record',
     sources: [finding.source],
     status: 'draft',
     review: { reviewedBy: null, reviewedAt: null, note: '' }
   };
-  const { data, error } = await supabase.from('governance_drafts').insert(draftColumns(draft)).select('*').single();
+  const { error } = await supabase.from('governance_drafts').insert(draftPayload(draft));
   if (error) throw error;
-  await writeGovernanceAudit(user.id, 'draft_created', { entityId: data.id, entityType: 'pending_draft', approvalStatus: 'draft', summary: 'A governance draft was created for human review.' });
+  await writeGovernanceAudit(user, 'draft_created', 'A governance draft was created for human review.', { entityType: 'pending_draft', approvalStatus: 'draft', findingId: finding.id });
   return loadAdminGovernanceStore();
 }
 
 export async function saveSupabaseGovernanceDraft(draftId, form) {
-  await requireAdmin();
+  const user = await requireAdmin();
   const { data: row, error: loadError } = await supabase.from('governance_drafts').select('*').eq('id', draftId).single();
   if (loadError) throw loadError;
   const draft = formToDraft(mapDraft(row), form);
-  const { error } = await supabase.from('governance_drafts').update(draftColumns(draft, 'pending_review')).eq('id', draftId);
+  const { error } = await supabase.from('governance_drafts').update(draftPayload(draft, 'pending_review')).eq('id', draftId);
   if (error) throw error;
-  const user = await requireAdmin();
-  await writeGovernanceAudit(user.id, 'draft_updated', { entityId: draftId, entityType: 'pending_draft', approvalStatus: 'pending_review', changedFields: ['title', 'category', 'keywords', 'content', 'source'], summary: 'A governance draft was saved for human review.' });
+  await writeGovernanceAudit(user, 'draft_updated', 'Human reviewer saved draft details; content is not included in this audit record.', { entityType: 'pending_draft', entityId: draftId, approvalStatus: 'pending_review', changedFields: ['title', 'category', 'keywords', 'content', 'source'] });
   return loadAdminGovernanceStore();
 }
 
 export async function reviewSupabaseGovernanceDraft(draftId, decision) {
+  if (!['approve', 'reject'].includes(decision)) throw new Error('Unsupported governance review decision.');
   const user = await requireAdmin();
   const { data: row, error: loadError } = await supabase.from('governance_drafts').select('*').eq('id', draftId).single();
   if (loadError) throw loadError;
   const draft = mapDraft(row);
-  const status = decision === 'approve' ? 'Verified' : 'rejected';
+  const entry = draft.proposedEntry;
+  const reviewedAt = new Date().toISOString();
   if (decision === 'approve') {
-    const entry = draft.proposedEntry;
-    const { error } = await supabase.from('governance_kb_records').insert({
-      category: entry.category,
-      title_en: entry.title,
-      title_ur: entry.titleUr || entry.title,
-      title_ps: entry.titlePs || entry.title,
-      summary_en: entry.content.en,
-      summary_ur: entry.content.ur,
-      summary_ps: entry.content.ps,
-      source_label: entry.sources?.[0]?.title || '',
-      source_document_ref: entry.sources?.[0]?.locator || '',
-      status: 'Verified',
-      payload: { ...entry, approval: { approvedBy: user.id, approvedAt: new Date().toISOString() } }
-    });
-    if (error) throw error;
+    const source = entry.sources?.[0] || {};
+    const { data: existingRecord, error: existingRecordError } = await supabase.from('governance_kb_records').select('id').eq('ref_key', row.ref_key).maybeSingle();
+    if (existingRecordError) throw existingRecordError;
+    if (!existingRecord) {
+      const { error } = await supabase.from('governance_kb_records').insert({
+        ref_key: row.ref_key,
+        title: entry.title || '',
+        category: entry.category || 'institution',
+        status: 'Verified',
+        content_en: entry.content?.en || '',
+        content_ur: entry.content?.ur || '',
+        content_ps: entry.content?.ps || '',
+        summary_en: entry.content?.en || '',
+        summary_ur: entry.content?.ur || '',
+        summary_ps: entry.content?.ps || '',
+        keywords: Array.isArray(entry.keywords) ? entry.keywords : [],
+        source_label: source.title || '',
+        source_url: /^https:\/\//i.test(source.locator || '') ? source.locator : '',
+        source_document_ref: source.locator || '',
+        source_checked_date: source.checkedAt ? source.checkedAt.slice(0, 10) : null,
+        payload: { ...entry, approval: { approvedBy: user.id, approvedAt: reviewedAt, note: 'Human-approved by college administration.' } }
+      });
+      if (error) throw error;
+    }
   }
-  const { error } = await supabase.from('governance_drafts').update({ status, reviewed_by: user.id, reviewed_at: new Date().toISOString() }).eq('id', draftId);
+  const status = decision === 'approve' ? 'approved' : 'rejected';
+  const updatedDraft = { ...draft, status, review: { reviewedBy: user.id, reviewedAt, note: decision === 'approve' ? 'Approved by a human administrator.' : 'Rejected by a human administrator.' } };
+  const { error } = await supabase.from('governance_drafts').update({ status, notes: updatedDraft.review.note, payload: { ...updatedDraft } }).eq('id', draftId);
   if (error) throw error;
-  await writeGovernanceAudit(user.id, decision === 'approve' ? 'draft_approved' : 'draft_rejected', { entityId: draftId, entityType: decision === 'approve' ? 'approved_knowledge' : 'pending_draft', approvalStatus: status, summary: decision === 'approve' ? 'A sourced governance draft was approved by an administrator.' : 'A governance draft was rejected by an administrator.' });
+  await writeGovernanceAudit(user, decision === 'approve' ? 'draft_approved' : 'draft_rejected', decision === 'approve' ? 'A human administrator approved a sourced knowledge draft.' : 'A human administrator rejected a governance draft.', { entityType: decision === 'approve' ? 'approved_knowledge' : 'pending_draft', entityId: draftId, approvalStatus: status });
   return loadAdminGovernanceStore();
 }
 
-async function writeGovernanceAudit(actorId, action, details) {
-  const { error } = await supabase.from('governance_audit_logs').insert({ actor_id: actorId, action, details });
+async function writeGovernanceAudit(user, action, summary, metadata = {}) {
+  const { error } = await supabase.from('governance_audit_logs').insert({
+    actor_id: user.id,
+    action_type: action,
+    action,
+    summary,
+    details: { summary },
+    metadata: { actorRole: user.role, summary, ...metadata }
+  });
   if (error) throw error;
 }
 
 export async function saveGovernanceScanRun(findings) {
   const user = await requireAdmin();
-  await writeGovernanceAudit(user.id, 'audit_scan_completed', {
-    entityType: 'governance_scan_run',
-    approvalStatus: 'completed',
-    findingsCount: findings.length,
-    findings: findings.map(({ id, code, category, field, route, severity, recommendation }) => ({ id, code, category, field, route, severity, recommendation })),
-    summary: `Agent 1 audit scan completed with ${findings.length} finding(s).`,
-    occurredAt: new Date().toISOString()
-  });
+  const safeFindings = findings.map(({ id, code, category, field, route, severity, recommendation }) => ({ id, code, category, field, route, severity, recommendation }));
+  await writeGovernanceAudit(user, 'audit_scan_completed', `Agent 1 audit scan completed with ${findings.length} finding(s).`, { entityType: 'governance_scan_run', approvalStatus: 'completed', findingsCount: findings.length, findings: safeFindings });
+}
+
+export async function clearGovernanceAuditLogs() {
+  await requireAdmin();
+  const { error } = await supabase.from('governance_audit_logs').delete().gte('created_at', '1970-01-01T00:00:00Z');
+  if (error) throw error;
+  return loadAdminGovernanceStore();
 }
 
 export function getLocalGovernanceStore() {

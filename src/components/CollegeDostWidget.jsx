@@ -54,7 +54,7 @@ export default function CollegeDostWidget() {
   }, [isOpen]);
 
   useEffect(() => {
-    if (!isSupabaseConfigured) return undefined;
+    if (!isSupabaseConfigured || !isOpen) return undefined;
     let active = true;
     loadVerifiedGovernanceKnowledge()
       .then((records) => { if (active) setApprovedKnowledge(records); })
@@ -64,7 +64,7 @@ export default function CollegeDostWidget() {
         else setApprovedKnowledge([]);
       });
     return () => { active = false; };
-  }, []);
+  }, [isOpen]);
 
   const handleLanguageChange = (event) => {
     const selectedLanguage = event.target.value;
@@ -85,10 +85,25 @@ export default function CollegeDostWidget() {
 
     let reply;
     try {
+      let currentApprovedKnowledge = approvedKnowledge;
+      if (isSupabaseConfigured) {
+        try {
+          currentApprovedKnowledge = (await loadVerifiedGovernanceKnowledge()) || [];
+          setApprovedKnowledge(currentApprovedKnowledge);
+        } catch (knowledgeError) {
+          if (canFallbackToLocal(knowledgeError)) {
+            currentApprovedKnowledge = getCollegeKnowledgeStore().approvedKnowledge;
+            setApprovedKnowledge(currentApprovedKnowledge);
+          } else {
+            currentApprovedKnowledge = [];
+            setApprovedKnowledge([]);
+          }
+        }
+      }
       reply = await getGuideReplyWithLocalFallback(
         question,
         language,
-        () => getCollegeDostReply(question, language, approvedKnowledge)
+        () => getCollegeDostReply(question, language, currentApprovedKnowledge)
       );
       if (reply.backendUnavailable) {
         reply = {

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bot, MessageCircle, Send, X } from 'lucide-react';
+import { MessageCircle, Send, X } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { getCollegeDostReply, getGuideCopy, getQuickLinks, GUIDE_LANGUAGES } from '../lib/collegeDostGuide';
 import { getGuideReplyWithLocalFallback } from '../services/googleBackendClient';
+import collegeEmblem from '../assets/logo.jpg';
 
 const MAX_MESSAGE_LENGTH = 500;
 
@@ -40,14 +41,7 @@ export default function CollegeDostWidget() {
           ? { ...message, text: getGuideCopy(selectedLanguage).welcome }
           : message
       ));
-      return [
-        ...updatedMessages,
-        {
-          id: nextMessageId.current++,
-          role: 'assistant',
-          text: getGuideCopy(selectedLanguage).languageChanged
-        }
-      ];
+      return updatedMessages;
     });
   };
 
@@ -124,37 +118,24 @@ export default function CollegeDostWidget() {
         <section
           aria-labelledby="college-dost-title"
           aria-modal="false"
-          className="fixed bottom-20 right-3 z-40 flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 sm:right-5"
+          className="fixed inset-x-0 bottom-0 z-40 flex flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:inset-x-auto sm:bottom-20 sm:right-5 sm:w-[min(440px,calc(100vw-2rem))] sm:rounded-2xl"
           role="dialog"
           style={{
-            width: 'min(24rem, calc(100vw - 3rem))',
-            height: 'min(42rem, calc(100dvh - 7rem))',
-            bottom: 'calc(env(safe-area-inset-bottom) + 5.25rem)'
+            height: 'min(46rem, calc(100dvh - env(safe-area-inset-top) - 0.5rem))',
+            paddingBottom: 'env(safe-area-inset-bottom)'
           }}
         >
-          <header className="flex items-center justify-between gap-3 bg-emerald-950 px-4 py-3 text-white">
+          <header className="flex items-center justify-between gap-3 bg-[#0B523B] px-4 py-4 text-white sm:px-5">
             <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal-400 text-emerald-950">
-                <Bot size={20} aria-hidden="true" />
-              </span>
+              <img alt="College Dost AI emblem" className="h-12 w-12 shrink-0 rounded-full border-2 border-white/70 object-cover" src={collegeEmblem} />
               <div className="min-w-0">
-                <h2 id="college-dost-title" className="truncate text-sm font-bold">College Dost AI</h2>
-                <p className="text-[11px] text-teal-100">{copy.quickLinks}</p>
+                <h2 id="college-dost-title" className="truncate text-base font-bold">College Dost AI</h2>
+                <p className="text-[11px] leading-snug text-emerald-100">Official Institutional Agent · Govt. Captain Ashfaq Shaheed Degree College, Tank</p>
+                <p className="mt-1 flex items-center gap-1 text-[11px] text-emerald-100"><span className="h-2 w-2 rounded-full bg-emerald-300" /> Active</p>
+                <span className="mt-2 inline-flex max-w-full rounded-full border border-white/25 bg-white/10 px-2.5 py-1 text-[10px] leading-tight text-white/95">Connected to Official Admin Knowledge Base (Verified)</span>
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <label className="sr-only" htmlFor="college-dost-language">{copy.language}</label>
-              <select
-                id="college-dost-language"
-                aria-label={copy.language}
-                className="max-w-[6.5rem] rounded-lg border border-white/30 bg-emerald-900 px-2 py-1.5 text-xs text-white outline-none focus:ring-2 focus:ring-teal-300"
-                onChange={handleLanguageChange}
-                value={language}
-              >
-                {GUIDE_LANGUAGES.map((item) => (
-                  <option key={item.code} value={item.code}>{item.label}</option>
-                ))}
-              </select>
               <button
                 aria-label={copy.close}
                 className="rounded-lg p-2 text-white/90 transition hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-teal-300"
@@ -166,9 +147,18 @@ export default function CollegeDostWidget() {
             </div>
           </header>
 
+          <div className="border-b border-slate-200 bg-white px-4 py-3 sm:px-5">
+            <div aria-label={copy.language} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2">
+              <span className="mr-1 text-xs font-semibold text-slate-600">{copy.language}:</span>
+              {GUIDE_LANGUAGES.map((item) => (
+                <button key={item.code} aria-pressed={language === item.code} className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${language === item.code ? 'border-emerald-800 bg-emerald-800 text-white' : 'border-slate-300 bg-white text-slate-800 hover:border-emerald-500'}`} onClick={() => handleLanguageChange({ target: { value: item.code } })} type="button">{item.label}</button>
+              ))}
+            </div>
+          </div>
+
           <div
             aria-live="polite"
-            className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-slate-50 p-3 dark:bg-slate-950"
+            className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-gradient-to-b from-emerald-50/60 to-white p-4 sm:p-5"
           >
             {messages.map((message) => (
               <div
@@ -179,7 +169,7 @@ export default function CollegeDostWidget() {
                   <p className={`whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${
                     message.role === 'user'
                       ? 'rounded-br-md bg-teal-700 text-white'
-                      : 'rounded-bl-md border border-slate-200 bg-white text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100'
+                      : 'rounded-bl-md border border-emerald-800/30 bg-white text-slate-800 shadow-sm'
                   }`}>
                     {message.text}
                   </p>
@@ -217,17 +207,15 @@ export default function CollegeDostWidget() {
               </div>
             ))}
 
-            <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900">
-              <p className="mb-2 text-xs font-bold text-slate-700 dark:text-slate-200">{copy.quickLinks}</p>
-              <div className="flex flex-wrap gap-1.5">
-                {quickLinks.map(renderLink)}
-              </div>
-            </div>
             <div ref={messagesEndRef} />
           </div>
 
+          <nav aria-label={copy.quickLinks} className="flex flex-wrap gap-1.5 border-y border-slate-200 bg-slate-50 px-4 py-2.5 sm:px-5">
+            {quickLinks.map(renderLink)}
+          </nav>
+
           <form
-            className="border-t border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900"
+            className="bg-white p-3 sm:px-5"
             onSubmit={handleSubmit}
           >
             <div className="flex items-end gap-2">
@@ -257,7 +245,7 @@ export default function CollegeDostWidget() {
         </section>
       )}
 
-      <button
+      {!isOpen && <button
         aria-expanded={isOpen}
         aria-label={isOpen ? copy.close : copy.open}
         className="fixed bottom-4 right-4 z-40 flex h-14 items-center gap-2 rounded-full bg-teal-700 px-4 text-sm font-bold text-white shadow-xl transition hover:-translate-y-0.5 hover:bg-teal-800 focus:outline-none focus:ring-4 focus:ring-teal-500/30 sm:bottom-5 sm:right-5"
@@ -266,7 +254,7 @@ export default function CollegeDostWidget() {
       >
         {isOpen ? <X size={20} aria-hidden="true" /> : <MessageCircle size={20} aria-hidden="true" />}
         <span>College Dost AI</span>
-      </button>
+      </button>}
     </div>
   );
 }

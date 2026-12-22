@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 
 import principalImg from '../assets/principal.jpg';
-import collegeDostEmblem from '../assets/college-dost-ai-emblem.png';
+import collegeDostEmblem from '../assets/college-dost-agent-mark.svg';
 import NoticeBoardAdmin from '../components/NoticeBoardAdmin';
 import CollegeDostGovernancePanel from '../components/CollegeDostGovernancePanel';
 import {

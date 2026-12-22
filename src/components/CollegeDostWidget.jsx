@@ -4,7 +4,10 @@ import { ArrowRight, Send, X } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { getCollegeDostReply, getGuideCopy, getQuickLinks, GUIDE_LANGUAGES } from '../lib/collegeDostGuide';
 import { getGuideReplyWithLocalFallback } from '../services/googleBackendClient';
-import collegeEmblem from '../assets/college-dost-ai-emblem.png';
+import { isSupabaseConfigured } from '../lib/supabase';
+import { canFallbackToLocal, loadVerifiedGovernanceKnowledge } from '../lib/supabaseGovernance';
+import { getCollegeKnowledgeStore } from '../lib/collegeDostGovernance.js';
+import collegeEmblem from '../assets/college-dost-agent-mark.svg';
 
 const MAX_MESSAGE_LENGTH = 500;
 const QUICK_ACTION_IDS = new Set(['admission', 'apply', 'merit', 'payment', 'contact']);
@@ -29,6 +32,9 @@ export default function CollegeDostWidget() {
   const [language, setLanguage] = useState(initialLanguage);
   const [isOpen, setIsOpen] = useState(false);
   const [input, setInput] = useState('');
+  const [approvedKnowledge, setApprovedKnowledge] = useState(() => (
+    isSupabaseConfigured ? [] : getCollegeKnowledgeStore().approvedKnowledge
+  ));
   const [messages, setMessages] = useState(() => [
     { id: 0, role: 'assistant', text: getWelcomeMessage(initialLanguage) }
   ]);
@@ -46,6 +52,19 @@ export default function CollegeDostWidget() {
   useEffect(() => {
     if (isOpen) inputRef.current?.focus();
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return undefined;
+    let active = true;
+    loadVerifiedGovernanceKnowledge()
+      .then((records) => { if (active) setApprovedKnowledge(records); })
+      .catch((error) => {
+        if (!active) return;
+        if (canFallbackToLocal(error)) setApprovedKnowledge(getCollegeKnowledgeStore().approvedKnowledge);
+        else setApprovedKnowledge([]);
+      });
+    return () => { active = false; };
+  }, []);
 
   const handleLanguageChange = (event) => {
     const selectedLanguage = event.target.value;
@@ -69,7 +88,7 @@ export default function CollegeDostWidget() {
       reply = await getGuideReplyWithLocalFallback(
         question,
         language,
-        () => getCollegeDostReply(question, language)
+        () => getCollegeDostReply(question, language, approvedKnowledge)
       );
       if (reply.backendUnavailable) {
         reply = {
@@ -134,7 +153,7 @@ export default function CollegeDostWidget() {
         >
           <header className="flex items-center justify-between gap-3 bg-[#0B523B] px-4 py-4 text-white sm:px-5">
             <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border border-amber-300/80 bg-white p-1 shadow-sm"><img alt="College Dost AI emblem" className="h-full w-full rounded-full object-contain" src={collegeEmblem} /></span>
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-amber-300/80 bg-white p-1 shadow-sm"><img alt="College Dost AI agent mark" className="h-full w-full rounded-full object-contain" src={collegeEmblem} /></span>
               <div className="min-w-0">
                 <h2 id="college-dost-title" className="truncate text-base font-bold">College Dost AI</h2>
                 <p className="text-[11px] leading-snug text-emerald-100">Official Institutional Agent | Govt. Captain Ashfaq Shaheed Degree College, Tank</p>

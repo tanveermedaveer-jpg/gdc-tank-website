@@ -1,5 +1,5 @@
 import { isSupabaseConfigured, supabase } from './supabase';
-import { getCollegeKnowledgeStore } from './collegeDostGovernance.js';
+import { getCollegeKnowledgeStore, recordManualGovernanceScan as recordLocalManualGovernanceScan } from './collegeDostGovernance.js';
 
 const EMPTY_STORE = { schemaVersion: 5, approvedKnowledge: [], pendingDrafts: [], auditLog: [] };
 const NETWORK_ERROR_CODES = new Set(['FETCH_ERROR', 'NETWORK_ERROR', 'TIMEOUT']);
@@ -29,6 +29,7 @@ function mapKnowledgeRecord(row) {
     ...payload,
     id: String(row.id),
     refKey: row.ref_key,
+    archivedAt: row.archived_at || null,
     title,
     category: row.category || 'institution',
     keywords: Array.isArray(row.keywords) ? row.keywords : [],
@@ -97,7 +98,7 @@ async function requireAdmin() {
 
 export async function loadVerifiedGovernanceKnowledge() {
   if (!isSupabaseConfigured) return null;
-  const { data, error } = await supabase.from('governance_kb_records').select('*').eq('status', 'Verified').order('updated_at', { ascending: false });
+  const { data, error } = await supabase.from('governance_kb_records').select('*').eq('status', 'Verified').is('archived_at', null).order('updated_at', { ascending: false });
   if (error) throw error;
   return (data || []).map(mapKnowledgeRecord);
 }
@@ -189,6 +190,64 @@ export async function saveSupabaseGovernanceDraft(draftId, form) {
   return loadAdminGovernanceStore();
 }
 
+export async function deleteSupabaseGovernanceDraft(draftId) {
+  const user = await requireAdmin();
+  const { data: draft, error: lookupError } = await supabase.from('governance_drafts').select('id, status').eq('id', draftId).single();
+  if (lookupError) throw lookupError;
+  if (!DRAFT_STATUSES.has(draft.status) || ['approved', 'published', 'rejected'].includes(draft.status)) {
+    throw new Error('Only an open governance draft can be deleted.');
+  }
+  const { error } = await supabase.from('governance_drafts').delete().eq('id', draftId);
+  if (error) throw error;
+  await writeGovernanceAudit(user, 'draft_deleted', 'A human administrator deleted a governance draft.', { entityType: 'pending_draft', entityId: draftId, approvalStatus: 'deleted' });
+  return loadAdminGovernanceStore();
+}
+
+export async function updateSupabaseGovernanceRecord(recordId, form) {
+  const user = await requireAdmin();
+  const { data: record, error: lookupError } = await supabase.from('governance_kb_records').select('payload').eq('id', recordId).single();
+  if (lookupError) throw lookupError;
+  const checkedDate = form.sourceCheckedAt || null;
+  const source = { id: `source-${recordId}`, kind: 'human_confirmation', title: form.sourceTitle.trim(), locator: form.sourceLocator.trim(), checkedAt: checkedDate ? new Date(`${checkedDate}T00:00:00`).toISOString() : null };
+  const content = { en: form.contentEn.trim(), ur: form.contentUr.trim(), ps: form.contentPs.trim() };
+  const entry = { ...asObject(record.payload), title: form.title.trim(), category: form.category, keywords: form.keywords.split(',').map((word) => word.trim()).filter(Boolean), content, sources: [source] };
+  const { error } = await supabase.from('governance_kb_records').update({
+    title: entry.title,
+    category: entry.category,
+    content_en: content.en,
+    content_ur: content.ur,
+    content_ps: content.ps,
+    summary_en: content.en,
+    summary_ur: content.ur,
+    summary_ps: content.ps,
+    keywords: entry.keywords,
+    source_label: source.title,
+    source_url: /^https:\/\//i.test(source.locator) ? source.locator : '',
+    source_document_ref: source.locator,
+    source_checked_date: checkedDate,
+    payload: entry
+  }).eq('id', recordId);
+  if (error) throw error;
+  await writeGovernanceAudit(user, 'kb_record_updated', 'An administrator edited an approved knowledge record.', { entityType: 'approved_knowledge', entityId: recordId, approvalStatus: 'Verified', changedFields: ['title', 'category', 'keywords', 'content', 'source'] });
+  return loadAdminGovernanceStore();
+}
+
+export async function archiveSupabaseGovernanceRecord(recordId, archived) {
+  const user = await requireAdmin();
+  const { error } = await supabase.from('governance_kb_records').update({ archived_at: archived ? new Date().toISOString() : null }).eq('id', recordId);
+  if (error) throw error;
+  await writeGovernanceAudit(user, archived ? 'kb_record_archived' : 'kb_record_unarchived', archived ? 'An administrator hid an approved knowledge record from College Dost AI.' : 'An administrator restored a hidden knowledge record.', { entityType: 'approved_knowledge', entityId: recordId, approvalStatus: archived ? 'archived' : 'Verified' });
+  return loadAdminGovernanceStore();
+}
+
+export async function deleteSupabaseGovernanceRecord(recordId) {
+  const user = await requireAdmin();
+  const { error } = await supabase.from('governance_kb_records').delete().eq('id', recordId);
+  if (error) throw error;
+  await writeGovernanceAudit(user, 'kb_record_deleted', 'An administrator permanently deleted an approved knowledge record.', { entityType: 'approved_knowledge', entityId: recordId, approvalStatus: 'deleted' });
+  return loadAdminGovernanceStore();
+}
+
 export async function reviewSupabaseGovernanceDraft(draftId, decision) {
   if (!['approve', 'reject'].includes(decision)) throw new Error('Unsupported governance review decision.');
   const user = await requireAdmin();
@@ -247,6 +306,10 @@ export async function saveGovernanceScanRun(findings) {
   const user = await requireAdmin();
   const safeFindings = findings.map(({ id, code, category, field, route, severity, recommendation }) => ({ id, code, category, field, route, severity, recommendation }));
   await writeGovernanceAudit(user, 'audit_scan_completed', `Agent 1 audit scan completed with ${findings.length} finding(s).`, { entityType: 'governance_scan_run', approvalStatus: 'completed', findingsCount: findings.length, findings: safeFindings });
+}
+
+export async function recordLocalGovernanceScan(findings) {
+  return recordLocalManualGovernanceScan(findings);
 }
 
 export async function clearGovernanceAuditLogs() {

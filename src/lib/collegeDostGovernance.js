@@ -320,7 +320,8 @@ function emptyPersistedStore() {
     schemaVersion: COLLEGE_KNOWLEDGE_SCHEMA_VERSION,
     approvedKnowledge: [],
     pendingDrafts: [],
-    auditLog: []
+    auditLog: [],
+    deletedKnowledgeIds: []
   };
 }
 
@@ -345,6 +346,7 @@ function readPersistedStore() {
     throw new Error('The saved College Dost knowledge data has an unsupported structure.');
   }
   parsed.schemaVersion = COLLEGE_KNOWLEDGE_SCHEMA_VERSION;
+  parsed.deletedKnowledgeIds = Array.isArray(parsed.deletedKnowledgeIds) ? parsed.deletedKnowledgeIds.filter((id) => typeof id === 'string') : [];
   parsed.approvedKnowledge.forEach((entry) => {
     assertSafeEntry(entry, 'Saved knowledge');
     if (
@@ -382,9 +384,9 @@ function readPersistedStore() {
     }
     if (
       !['human', 'agent1', 'agent2', 'system'].includes(event.actorType) ||
-      !['draft_created', 'draft_updated', 'draft_approved', 'draft_rejected'].includes(event.action) ||
-      !['draft', 'pending_review', 'approved', 'rejected', 'not_applicable'].includes(event.approvalStatus) ||
-      !['approved_knowledge', 'pending_draft'].includes(event.entityType)
+      !['draft_created', 'draft_updated', 'draft_approved', 'draft_rejected', 'draft_deleted', 'kb_record_updated', 'kb_record_archived', 'kb_record_unarchived', 'kb_record_deleted', 'audit_scan_completed'].includes(event.action) ||
+      !['draft', 'pending_review', 'approved', 'rejected', 'archived', 'deleted', 'completed', 'Verified', 'not_applicable'].includes(event.approvalStatus) ||
+      !['approved_knowledge', 'pending_draft', 'governance_scan_run'].includes(event.entityType)
     ) {
       throw new Error('An audit record contains an unsupported action or status.');
     }
@@ -403,6 +405,7 @@ function readPersistedStore() {
     }
     (event.sources || []).forEach((source) => assertSafeSource(source, 'Audit source'));
   });
+  parsed.auditLog = parsed.auditLog.slice(-200);
   return parsed;
 }
 
@@ -412,11 +415,13 @@ export function getCollegeKnowledgeStore() {
     COLLEGE_KNOWLEDGE_STORE.approvedKnowledge.map((entry) => [entry.id, clone(entry)])
   );
   persisted.approvedKnowledge.forEach((entry) => approvedById.set(entry.id, clone(entry)));
+  persisted.deletedKnowledgeIds.forEach((id) => approvedById.delete(id));
   return {
     schemaVersion: COLLEGE_KNOWLEDGE_SCHEMA_VERSION,
     approvedKnowledge: [...approvedById.values()],
     pendingDrafts: clone(persisted.pendingDrafts),
-    auditLog: clone(persisted.auditLog)
+    auditLog: clone(persisted.auditLog),
+    deletedKnowledgeIds: [...persisted.deletedKnowledgeIds]
   };
 }
 
@@ -502,6 +507,7 @@ function appendAudit(store, {
     sources: sources.map(sourceSnapshot),
     summary
   });
+  if (store.auditLog.length > 200) store.auditLog.splice(0, store.auditLog.length - 200);
 }
 
 function addFinding(findings, finding) {
@@ -1086,6 +1092,70 @@ export async function rejectKnowledgeDraft(draftId) {
     sources: draft.sources,
     summary: 'A human administrator rejected a knowledge draft.'
   });
+  return writeStore(store);
+}
+
+export async function deleteKnowledgeDraft(draftId) {
+  const administrator = await requireAdministrator();
+  const store = getCollegeKnowledgeStore();
+  const index = store.pendingDrafts.findIndex((item) => item.id === draftId && ['draft', 'pending_review', 'needs_revision'].includes(item.status));
+  if (index < 0) throw new Error('This draft is not available for deletion.');
+  const [draft] = store.pendingDrafts.splice(index, 1);
+  appendAudit(store, {
+    actorType: 'human',
+    actorId: administrator.id,
+    actorRole: administrator.role,
+    action: 'draft_deleted',
+    approvalStatus: 'deleted',
+    entityType: 'pending_draft',
+    entityId: draftId,
+    summary: 'A human administrator deleted a governance draft.'
+  });
+  return writeStore(store);
+}
+
+export async function updateLocalKnowledgeRecord(recordId, form) {
+  const administrator = await requireAdministrator();
+  const store = getCollegeKnowledgeStore();
+  const entry = store.approvedKnowledge.find((item) => item.id === recordId);
+  if (!entry) throw new Error('This approved knowledge record is no longer available.');
+  const checkedAt = form.sourceCheckedAt ? new Date(`${form.sourceCheckedAt}T00:00:00`).toISOString() : null;
+  entry.title = form.title.trim();
+  entry.category = form.category;
+  entry.keywords = form.keywords.split(',').map((word) => word.trim()).filter(Boolean);
+  entry.content = { en: form.contentEn.trim(), ur: form.contentUr.trim(), ps: form.contentPs.trim() };
+  entry.sources = [{ id: `source-${recordId}`, kind: 'human_confirmation', title: form.sourceTitle.trim(), locator: form.sourceLocator.trim(), checkedAt }];
+  entry.updatedAt = new Date().toISOString();
+  assertSafeEntry(entry, 'Approved knowledge');
+  appendAudit(store, { actorType: 'human', actorId: administrator.id, actorRole: administrator.role, action: 'kb_record_updated', approvalStatus: 'Verified', entityType: 'approved_knowledge', entityId: recordId, changedFields: ['title', 'category', 'keywords', 'content', 'source'], summary: 'An administrator edited an approved knowledge record.' });
+  return writeStore(store);
+}
+
+export async function archiveLocalKnowledgeRecord(recordId, archived) {
+  const administrator = await requireAdministrator();
+  const store = getCollegeKnowledgeStore();
+  const entry = store.approvedKnowledge.find((item) => item.id === recordId);
+  if (!entry) throw new Error('This approved knowledge record is no longer available.');
+  entry.archivedAt = archived ? new Date().toISOString() : null;
+  appendAudit(store, { actorType: 'human', actorId: administrator.id, actorRole: administrator.role, action: archived ? 'kb_record_archived' : 'kb_record_unarchived', approvalStatus: archived ? 'archived' : 'Verified', entityType: 'approved_knowledge', entityId: recordId, changedFields: ['archivedAt'], summary: archived ? 'An administrator hid a knowledge record from College Dost AI.' : 'An administrator restored a hidden knowledge record.' });
+  return writeStore(store);
+}
+
+export async function deleteLocalKnowledgeRecord(recordId) {
+  const administrator = await requireAdministrator();
+  const store = getCollegeKnowledgeStore();
+  const index = store.approvedKnowledge.findIndex((item) => item.id === recordId);
+  if (index < 0) throw new Error('This approved knowledge record is no longer available.');
+  store.approvedKnowledge.splice(index, 1);
+  store.deletedKnowledgeIds = [...new Set([...(store.deletedKnowledgeIds || []), recordId])];
+  appendAudit(store, { actorType: 'human', actorId: administrator.id, actorRole: administrator.role, action: 'kb_record_deleted', approvalStatus: 'deleted', entityType: 'approved_knowledge', entityId: recordId, summary: 'An administrator permanently deleted an approved knowledge record.' });
+  return writeStore(store);
+}
+
+export async function recordManualGovernanceScan(findings) {
+  const administrator = await requireAdministrator();
+  const store = getCollegeKnowledgeStore();
+  appendAudit(store, { actorType: 'human', actorId: administrator.id, actorRole: administrator.role, action: 'audit_scan_completed', approvalStatus: 'completed', entityType: 'governance_scan_run', entityId: '', summary: `Administrator manually completed an audit scan with ${findings.length} finding(s).` });
   return writeStore(store);
 }
 

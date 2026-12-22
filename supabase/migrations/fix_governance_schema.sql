@@ -57,6 +57,7 @@ create table if not exists public.governance_kb_records (
   title text not null default '',
   category text not null default 'institution',
   status text not null default 'Verified',
+  archived_at timestamptz,
   content_en text not null default '',
   content_ur text not null default '',
   content_ps text not null default '',
@@ -79,6 +80,7 @@ alter table public.governance_kb_records
   add column if not exists title text not null default '',
   add column if not exists category text not null default 'institution',
   add column if not exists status text not null default 'Verified',
+  add column if not exists archived_at timestamptz,
   add column if not exists content_en text not null default '',
   add column if not exists content_ur text not null default '',
   add column if not exists content_ps text not null default '',
@@ -255,7 +257,7 @@ $$;
 create policy governance_kb_public_verified_read on public.governance_kb_records
 for select to anon, authenticated
 using (
-  status = 'Verified'
+  (status = 'Verified' and archived_at is null)
   or exists (select 1 from public.profiles p where p.id = auth.uid() and p.role in ('admin', 'staff'))
 );
 create policy governance_kb_admin_manage on public.governance_kb_records

@@ -6,7 +6,7 @@ import {
   GraduationCap, CheckCircle, XCircle, Plus, Trash2, AlertTriangle, ClipboardList, FileUp,
   Moon, Sun, UserCheck, RefreshCw, Edit3,
   Upload, Megaphone, ExternalLink, TrendingUp, TrendingDown, Minus, CalendarDays,
-  BarChart3, CircleDollarSign, ShieldCheck
+  BarChart3, CircleDollarSign, ShieldCheck, Bot
 } from 'lucide-react';
 
 import principalImg from '../assets/principal.jpg';
@@ -271,9 +271,9 @@ const ADMIN_PAGE_META = {
   },
   ai_governance: {
     eyebrow: 'AI Governance',
-    title: 'College Dost Knowledge Review',
-    subtitle: 'Review content issues and manage source-backed knowledge drafts with human approval.',
-    icon: ShieldCheck
+    title: 'College Dost AI Governance (Agent 1)',
+    subtitle: 'Audit portal knowledge, review multilingual drafts, enforce RBAC, and inspect sanitized audit logs.',
+    icon: Bot
   },
   settings: {
     eyebrow: 'Configuration',
@@ -1549,6 +1549,13 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
             >
               <Settings className="w-5 h-5 text-slate-400" />
               <span>Settings</span>
+            </button>
+            <button
+              onClick={() => handleTabSelect('ai_governance')}
+              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-left ${activeTab === 'ai_governance' ? 'bg-[#13485b] text-white font-semibold shadow-md' : 'text-slate-300 hover:bg-[#0a3345] hover:text-white'}`}
+            >
+              <Bot className="w-5 h-5 text-teal-400" />
+              <span>AI Governance (College Dost)</span>
             </button>
           </nav>
         </div>
@@ -3250,6 +3257,15 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
               </form>
 
             </div>
+          )}
+
+          {/* ---------------- AI GOVERNANCE TAB ---------------- */}
+          {activeTab === 'ai_governance' && (
+            <CollegeDostGovernancePanel
+              adminUsername="Prof. Shabir Ahmad"
+              circulars={circulars}
+              settings={{ phone: collegePhone, address: collegeAddress }}
+            />
           )}
 
           {/* ---------------- HELP & SUPPORT TAB ---------------- */}

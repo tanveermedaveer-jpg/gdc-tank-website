@@ -108,6 +108,9 @@ function AppContent() {
 
       {/* Global Footer - Har page par aayega */}
       {!isAdminRoute && <Footer compact={isNoticeBoard} />}
+
+      {/* College Dost AI (Agent 2) - Public pages only */}
+      {!isAdminRoute && <CollegeDostWidget />}
     </div>
   );
 }

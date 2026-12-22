@@ -12,6 +12,7 @@ import { subscribeHomeContent } from '../lib/adminApi';
 import { DEFAULT_HOME_CONTENT } from '../lib/siteContentDefaults';
 import {
   approveKnowledgeDraft,
+  clearLocalGovernanceAuditLog,
   createKnowledgeDraftFromFinding,
   getCollegeKnowledgeStore,
   rejectKnowledgeDraft,
@@ -24,6 +25,7 @@ import { getCollegeDostRoleLabel } from '../lib/collegeDostRoles';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
   canFallbackToLocal,
+  clearGovernanceAuditLogs,
   createSupabaseGovernanceDraft,
   getLocalGovernanceStore,
   loadAdminGovernanceStore,
@@ -193,6 +195,7 @@ export default function CollegeDostGovernancePanel() {
   const [isScanning, setIsScanning] = useState(false);
   const [editingDraftId, setEditingDraftId] = useState(null);
   const [isAddRecordOpen, setIsAddRecordOpen] = useState(false);
+  const [isClearAuditOpen, setIsClearAuditOpen] = useState(false);
   const [showAllFindings, setShowAllFindings] = useState(false);
   const [newRecord, setNewRecord] = useState({
     category: 'institution',
@@ -431,6 +434,59 @@ export default function CollegeDostGovernancePanel() {
     }
   };
 
+  const handleRefreshGovernance = async () => {
+    setBusyId('refresh');
+    setError('');
+    try {
+      if (!SUPABASE_ENABLED || storageMode === 'Safe Local Mode (Fallback)') {
+        setStore(getLocalGovernanceStore());
+        setStorageMode('Safe Local Mode (Fallback)');
+      } else {
+        setStore(await loadAdminGovernanceStore());
+        setStorageMode('Connected (Supabase)');
+      }
+      setNotice('Governance data refreshed.');
+    } catch (refreshError) {
+      if (canFallbackToLocal(refreshError)) {
+        setStore(getLocalGovernanceStore());
+        setStorageMode('Safe Local Mode (Fallback)');
+        setNotice('Supabase is unreachable. Refreshed the local fallback data.');
+      } else {
+        setError(refreshError.message || 'Governance data could not be refreshed.');
+      }
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleClearAuditLogs = async () => {
+    setBusyId('clear-audit');
+    setError('');
+    try {
+      if (!SUPABASE_ENABLED || storageMode === 'Safe Local Mode (Fallback)') {
+        const updatedStore = clearLocalGovernanceAuditLog();
+        setStore((current) => ({ ...current, auditLog: updatedStore.auditLog }));
+      } else {
+        setStore(await clearGovernanceAuditLogs());
+        setStorageMode('Connected (Supabase)');
+      }
+      setIsClearAuditOpen(false);
+      setNotice('Governance audit logs were cleared.');
+    } catch (clearError) {
+      if (canFallbackToLocal(clearError)) {
+        const updatedStore = clearLocalGovernanceAuditLog();
+        setStore((current) => ({ ...current, auditLog: updatedStore.auditLog }));
+        setStorageMode('Safe Local Mode (Fallback)');
+        setIsClearAuditOpen(false);
+        setNotice('Supabase is unreachable. Local audit logs were cleared.');
+      } else {
+        setError(clearError.message || 'Audit logs could not be cleared.');
+      }
+    } finally {
+      setBusyId('');
+    }
+  };
+
   const activeDrafts = store.pendingDrafts.filter((draft) => OPEN_DRAFT_STATUSES.has(draft.status));
   const remoteNeedsToken = SUPABASE_ENABLED && storageMode !== 'Safe Local Mode (Fallback)' && !store.currentActor;
   const canEditDrafts = storageMode === 'Safe Local Mode (Fallback)' || store.currentActor?.permissions?.canEditDrafts === true;
@@ -438,7 +494,8 @@ export default function CollegeDostGovernancePanel() {
 
   return (
     <div className="flex flex-col gap-4 text-slate-900">
-      {isAddRecordOpen && <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-3 sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) setIsAddRecordOpen(false); }}><section aria-labelledby="governance-add-record-title" aria-modal="true" className="max-h-[92dvh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-6" role="dialog"><div className="mb-4 flex items-start justify-between gap-3"><div><h2 className="text-lg font-bold" id="governance-add-record-title">Create Verified Multilingual Draft</h2><p className="mt-1 text-xs text-slate-500">Saved to the governance store as a pending human-review draft; it is not published.</p></div><button aria-label="Close add record form" className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm" onClick={() => setIsAddRecordOpen(false)} type="button">×</button></div><form className="space-y-3" onSubmit={handleAddRecord}><div className="grid gap-3 sm:grid-cols-2"><label className={labelClass}>Category<select className={`${fieldClass} mt-1`} onChange={(event) => setNewRecord((current) => ({ ...current, category: event.target.value }))} value={newRecord.category}>{KNOWLEDGE_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}</select></label><label className={labelClass}>Title<input className={`${fieldClass} mt-1`} maxLength={180} onChange={(event) => setNewRecord((current) => ({ ...current, title: event.target.value }))} required value={newRecord.title} /></label></div><label className={`${labelClass} block`}>Search keywords (comma-separated)<input className={`${fieldClass} mt-1`} maxLength={500} onChange={(event) => setNewRecord((current) => ({ ...current, keywords: event.target.value }))} required value={newRecord.keywords} /></label><div className="grid gap-3 lg:grid-cols-3"><label className={labelClass}>English (EN)<textarea className={`${fieldClass} mt-1 min-h-24`} maxLength={2000} onChange={(event) => setNewRecord((current) => ({ ...current, contentEn: event.target.value }))} required value={newRecord.contentEn} /></label><label className={labelClass}>Urdu (UR)<textarea className={`${fieldClass} mt-1 min-h-24`} dir="rtl" maxLength={2000} onChange={(event) => setNewRecord((current) => ({ ...current, contentUr: event.target.value }))} required value={newRecord.contentUr} /></label><label className={labelClass}>Pashto (PS)<textarea className={`${fieldClass} mt-1 min-h-24`} dir="rtl" maxLength={2000} onChange={(event) => setNewRecord((current) => ({ ...current, contentPs: event.target.value }))} required value={newRecord.contentPs} /></label></div><div className="grid gap-3 sm:grid-cols-3"><label className={labelClass}>Source label<input className={`${fieldClass} mt-1`} maxLength={180} onChange={(event) => setNewRecord((current) => ({ ...current, sourceTitle: event.target.value }))} required value={newRecord.sourceTitle} /></label><label className={labelClass}>Source document ref / HTTPS URL<input className={`${fieldClass} mt-1`} maxLength={500} onChange={(event) => setNewRecord((current) => ({ ...current, sourceLocator: event.target.value }))} placeholder="/admission or https://…" required value={newRecord.sourceLocator} /></label><label className={labelClass}>Source checked date<input className={`${fieldClass} mt-1`} onChange={(event) => setNewRecord((current) => ({ ...current, sourceCheckedAt: event.target.value }))} required type="date" value={newRecord.sourceCheckedAt} /></label></div><div className="flex justify-end gap-2 border-t border-slate-100 pt-3"><button className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold" onClick={() => setIsAddRecordOpen(false)} type="button">Cancel</button><button className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50" disabled={busyId === 'new-record' || remoteNeedsToken} type="submit">{busyId === 'new-record' ? 'Saving…' : 'Save for Human Review'}</button></div>{remoteNeedsToken && <p className="text-xs text-amber-800">Connect the governance token before adding a remote draft.</p>}</form></section></div>}
+      {isClearAuditOpen && <div className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/50 p-4" role="presentation"><section aria-labelledby="clear-governance-audit-title" aria-modal="true" className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl" role="dialog"><h2 className="text-base font-bold" id="clear-governance-audit-title">Clear governance audit logs?</h2><p className="mt-2 text-sm text-slate-600">This permanently removes the current audit log entries. Governance records and drafts will not be changed.</p><div className="mt-5 flex justify-end gap-2"><button className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold" disabled={busyId === 'clear-audit'} onClick={() => setIsClearAuditOpen(false)} type="button">Cancel</button><button className="rounded-lg bg-rose-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50" disabled={busyId === 'clear-audit'} onClick={handleClearAuditLogs} type="button">{busyId === 'clear-audit' ? 'Clearing…' : 'Clear audit logs'}</button></div></section></div>}
+      {isAddRecordOpen && <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-3 sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) setIsAddRecordOpen(false); }}><section aria-labelledby="governance-add-record-title" aria-modal="true" className="max-h-[92dvh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-6" role="dialog"><div className="mb-4 flex items-start justify-between gap-3"><div><h2 className="text-lg font-bold" id="governance-add-record-title">Create Verified Multilingual Draft</h2><p className="mt-1 text-xs text-slate-500">Saved to the governance store as a pending human-review draft; it is not published.</p></div><button aria-label="Close add record form" className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm" onClick={() => setIsAddRecordOpen(false)} type="button">×</button></div><form className="space-y-3" onSubmit={handleAddRecord}><div className="grid gap-3 sm:grid-cols-2"><label className={labelClass}>Category<select className={`${fieldClass} mt-1`} onChange={(event) => setNewRecord((current) => ({ ...current, category: event.target.value }))} value={newRecord.category}>{KNOWLEDGE_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}</select></label><label className={labelClass}>Title<input className={`${fieldClass} mt-1`} maxLength={180} onChange={(event) => setNewRecord((current) => ({ ...current, title: event.target.value }))} required value={newRecord.title} /></label></div><label className={`${labelClass} block`}>Search keywords (comma-separated)<input className={`${fieldClass} mt-1`} maxLength={500} onChange={(event) => setNewRecord((current) => ({ ...current, keywords: event.target.value }))} required value={newRecord.keywords} /></label><div className="grid gap-3 lg:grid-cols-3"><label className={labelClass}>English (EN)<textarea className={`${fieldClass} mt-1 min-h-24`} maxLength={2000} onChange={(event) => setNewRecord((current) => ({ ...current, contentEn: event.target.value }))} required value={newRecord.contentEn} /></label><label className={labelClass}>Urdu (UR)<textarea className={`${fieldClass} mt-1 min-h-24`} dir="rtl" maxLength={2000} onChange={(event) => setNewRecord((current) => ({ ...current, contentUr: event.target.value }))} required value={newRecord.contentUr} /></label><label className={labelClass}>Pashto (PS)<textarea className={`${fieldClass} mt-1 min-h-24`} dir="rtl" maxLength={2000} onChange={(event) => setNewRecord((current) => ({ ...current, contentPs: event.target.value }))} required value={newRecord.contentPs} /></label></div><div className="grid gap-3 sm:grid-cols-3"><label className={labelClass}>Source label<input className={`${fieldClass} mt-1`} maxLength={180} onChange={(event) => setNewRecord((current) => ({ ...current, sourceTitle: event.target.value }))} required value={newRecord.sourceTitle} /></label><label className={labelClass}>Source document ref / HTTPS URL<input className={`${fieldClass} mt-1`} maxLength={500} onChange={(event) => setNewRecord((current) => ({ ...current, sourceLocator: event.target.value }))} placeholder="/admission or https://…" required value={newRecord.sourceLocator} /></label><label className={labelClass}>Source checked date<input className={`${fieldClass} mt-1`} onChange={(event) => setNewRecord((current) => ({ ...current, sourceCheckedAt: event.target.value }))} required type="date" value={newRecord.sourceCheckedAt} /></label></div><div className="flex justify-end gap-2 border-t border-slate-100 pt-3"><button className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold" onClick={() => setIsAddRecordOpen(false)} type="button">Cancel</button><button className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50" disabled={busyId === 'new-record' || remoteNeedsToken} type="submit">{busyId === 'new-record' ? 'Saving…' : 'Save for Human Review'}</button></div>{remoteNeedsToken && <p className="text-xs text-amber-800">Sign in with an admin or staff account to manage governance data.</p>}</form></section></div>}
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div><p className="text-xs font-semibold text-slate-700">Agent 1 governance review</p><p className="mt-1 text-[11px] text-slate-500">Read-only content audit · no public content is changed</p></div>
@@ -650,9 +707,15 @@ export default function CollegeDostGovernancePanel() {
       </section>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
-        <div className="mb-4 flex items-center gap-2">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
           <ClipboardCheck className="h-5 w-5 text-teal-700 dark:text-teal-300" />
           <h3 className="font-bold text-slate-900 dark:text-white">Governance audit log</h3>
+          </div>
+          <div className="flex gap-2">
+            <button className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200" disabled={busyId === 'refresh'} onClick={handleRefreshGovernance} type="button"><RefreshCw className={busyId === 'refresh' ? 'animate-spin' : ''} size={13} />Refresh</button>
+            <button className="rounded-lg border border-rose-300 px-3 py-2 text-xs font-semibold text-rose-700 disabled:opacity-50 dark:border-rose-900 dark:text-rose-300" disabled={!store.auditLog.length || Boolean(busyId)} onClick={() => setIsClearAuditOpen(true)} type="button">Clear Audit Logs</button>
+          </div>
         </div>
         {store.auditLog.length === 0 ? (
           <p className="text-sm text-slate-500 dark:text-slate-400">No draft or approval actions have been recorded.</p>

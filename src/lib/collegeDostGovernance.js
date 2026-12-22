@@ -420,6 +420,12 @@ export function getCollegeKnowledgeStore() {
   };
 }
 
+export function clearLocalGovernanceAuditLog() {
+  const store = readPersistedStore();
+  store.auditLog = [];
+  return writeStore(store);
+}
+
 export function subscribeCollegeKnowledgeStore(onChange, onError = console.error) {
   if (typeof window === 'undefined' || typeof onChange !== 'function') return () => {};
   const notify = () => {

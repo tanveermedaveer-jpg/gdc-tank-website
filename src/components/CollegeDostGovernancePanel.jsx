@@ -16,11 +16,15 @@ import {
   approveKnowledgeDraft,
   clearLocalGovernanceAuditLog,
   createKnowledgeDraftFromFinding,
+  archiveLocalKnowledgeRecord,
   deleteKnowledgeDraft,
+  deleteLocalKnowledgeRecord,
   getCollegeKnowledgeStore,
   rejectKnowledgeDraft,
+  recordManualGovernanceScan as recordLocalGovernanceScan,
   reviewCollegeContent,
   saveKnowledgeDraft,
+  updateLocalKnowledgeRecord,
   subscribeCollegeKnowledgeStore
 } from '../lib/collegeDostGovernance';
 import { COLLEGE_KNOWLEDGE_STORE, KNOWLEDGE_CATEGORIES } from '../lib/collegeKnowledge';
@@ -29,11 +33,14 @@ import { isSupabaseConfigured } from '../lib/supabase';
 import {
   canFallbackToLocal,
   clearGovernanceAuditLogs,
+  archiveSupabaseGovernanceRecord,
   createSupabaseGovernanceDraft,
+  deleteSupabaseGovernanceRecord,
   deleteSupabaseGovernanceDraft,
   getLocalGovernanceStore,
   loadAdminGovernanceStore,
   reviewSupabaseGovernanceDraft,
+  updateSupabaseGovernanceRecord,
   saveGovernanceScanRun,
   saveSupabaseGovernanceDraft
 } from '../lib/supabaseGovernance';
@@ -212,6 +219,11 @@ export default function CollegeDostGovernancePanel() {
   const [isAddRecordOpen, setIsAddRecordOpen] = useState(false);
   const [isClearAuditOpen, setIsClearAuditOpen] = useState(false);
   const [showRawChecks, setShowRawChecks] = useState(false);
+  const [recordSearch, setRecordSearch] = useState('');
+  const [recordCategory, setRecordCategory] = useState('all');
+  const [recordPage, setRecordPage] = useState(1);
+  const [editingRecord, setEditingRecord] = useState(null);
+  const [recordEditForm, setRecordEditForm] = useState(null);
   const [newRecord, setNewRecord] = useState({
     category: 'institution',
     title: '',
@@ -259,7 +271,7 @@ export default function CollegeDostGovernancePanel() {
   }, [handleStoreError]);
   useEffect(() => subscribeHomeContent(setPublicContent), []);
 
-  const runReview = useCallback(async () => {
+  const runReview = useCallback(async ({ manual = false } = {}) => {
     setIsScanning(true);
     setError('');
     setNotice('Agent 1 audit scan is running…');
@@ -278,10 +290,13 @@ export default function CollegeDostGovernancePanel() {
         }
       } else currentStore = getLocalGovernanceStore();
       const reviewFindings = reviewCollegeContent({
-        approvedKnowledge: currentStore.approvedKnowledge,
+        approvedKnowledge: currentStore.approvedKnowledge.filter((entry) => !entry.archivedAt),
         publicContent
       });
-      if (usingSupabase) await saveGovernanceScanRun(reviewFindings);
+      if (manual) {
+        if (usingSupabase) await saveGovernanceScanRun(reviewFindings);
+        else await recordLocalGovernanceScan(reviewFindings);
+      }
       setStore(currentStore);
       setFindings(reviewFindings);
       const completedAt = new Date().toLocaleString();
@@ -469,6 +484,81 @@ export default function CollegeDostGovernancePanel() {
     }
   };
 
+  const handleUpdateRecord = async (event) => {
+    event.preventDefault();
+    if (!editingRecord || !recordEditForm) return;
+    setBusyId(editingRecord.id);
+    setError('');
+    try {
+      const updatedStore = await performStoreMutation(
+        () => updateSupabaseGovernanceRecord(editingRecord.id, recordEditForm),
+        () => updateLocalKnowledgeRecord(editingRecord.id, recordEditForm)
+      );
+      setStore(updatedStore);
+      setEditingRecord(null);
+      setRecordEditForm(null);
+      setNotice('Approved knowledge record updated.');
+    } catch (updateError) {
+      setError(updateError.message || 'Knowledge record could not be updated.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleArchiveRecord = async (entry) => {
+    const archived = !entry.archivedAt;
+    setBusyId(entry.id);
+    setError('');
+    try {
+      const updatedStore = await performStoreMutation(
+        () => archiveSupabaseGovernanceRecord(entry.id, archived),
+        () => archiveLocalKnowledgeRecord(entry.id, archived)
+      );
+      setStore(updatedStore);
+      setRecordPage(1);
+      setNotice(archived ? 'Record hidden from College Dost AI.' : 'Record restored to College Dost AI.');
+    } catch (archiveError) {
+      setError(archiveError.message || 'Knowledge record visibility could not be changed.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleDeleteRecord = async (entry) => {
+    if (!window.confirm(`Permanently delete “${entry.title || 'untitled record'}”? This cannot be undone.`)) return;
+    setBusyId(entry.id);
+    setError('');
+    try {
+      const updatedStore = await performStoreMutation(
+        () => deleteSupabaseGovernanceRecord(entry.id),
+        () => deleteLocalKnowledgeRecord(entry.id)
+      );
+      setStore(updatedStore);
+      setRecordPage(1);
+      setNotice('Approved knowledge record deleted.');
+    } catch (deleteError) {
+      setError(deleteError.message || 'Knowledge record could not be deleted.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const startEditingRecord = (entry) => {
+    const source = entry.sources?.[0] || {};
+    setEditingRecord(entry);
+    setRecordEditForm({
+      category: entry.category || 'institution',
+      title: entry.title || '',
+      keywords: (entry.keywords || []).join(', '),
+      contentEn: entry.content?.en || '',
+      contentUr: entry.content?.ur || '',
+      contentPs: entry.content?.ps || '',
+      sourceTitle: source.title || '',
+      sourceLocator: source.locator || '',
+      sourceCheckedAt: source.checkedAt?.slice(0, 10) || ''
+    });
+  };
+
   const handleRefreshGovernance = async () => {
     setBusyId('refresh');
     setError('');
@@ -524,18 +614,31 @@ export default function CollegeDostGovernancePanel() {
 
   const activeDrafts = store.pendingDrafts.filter((draft) => OPEN_DRAFT_STATUSES.has(draft.status));
   const displayedFindings = showRawChecks ? findings : filterActionableFindings(findings);
+  const recordCategories = [...new Set(store.approvedKnowledge.map((entry) => entry.category).filter(Boolean))].sort();
+  const filteredRecords = store.approvedKnowledge.filter((entry) => {
+    const query = recordSearch.trim().toLowerCase();
+    const matchesSearch = !query || [entry.title, entry.category, ...(entry.keywords || []), entry.content?.en, entry.content?.ur, entry.content?.ps].some((value) => String(value || '').toLowerCase().includes(query));
+    return matchesSearch && (recordCategory === 'all' || entry.category === recordCategory);
+  });
+  const recordPageSize = 6;
+  const recordPageCount = Math.max(1, Math.ceil(filteredRecords.length / recordPageSize));
+  const currentRecordPage = Math.min(recordPage, recordPageCount);
+  const visibleRecords = filteredRecords.slice((currentRecordPage - 1) * recordPageSize, currentRecordPage * recordPageSize);
+  const activeApprovedCount = store.approvedKnowledge.filter((entry) => !entry.archivedAt).length;
+  const scrollToGovernanceSection = (id) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   const remoteNeedsToken = SUPABASE_ENABLED && storageMode !== 'Safe Local Mode (Fallback)' && !store.currentActor;
   const canEditDrafts = storageMode === 'Safe Local Mode (Fallback)' || store.currentActor?.permissions?.canEditDrafts === true;
   const canReviewDrafts = storageMode === 'Safe Local Mode (Fallback)' || store.currentActor?.permissions?.canReviewDrafts === true;
 
   return (
     <div className="flex flex-col gap-4 text-slate-900">
+      {editingRecord && recordEditForm && <div className="fixed inset-0 z-[72] flex items-center justify-center bg-slate-950/50 p-3 sm:p-6"><section aria-labelledby="edit-governance-record-title" aria-modal="true" className="max-h-[92dvh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-6" role="dialog"><div className="mb-4 flex items-start justify-between"><div><h2 className="text-lg font-bold" id="edit-governance-record-title">Edit approved KB record</h2><p className="mt-1 text-xs text-slate-500">Changes apply to College Dost AI after saving.</p></div><button aria-label="Close edit record" className="rounded-lg border border-slate-300 px-2.5 py-1" onClick={() => { setEditingRecord(null); setRecordEditForm(null); }} type="button">×</button></div><form className="space-y-3" onSubmit={handleUpdateRecord}><div className="grid gap-3 sm:grid-cols-2"><label className={labelClass}>Category<select className={`${fieldClass} mt-1`} onChange={(event) => setRecordEditForm((form) => ({ ...form, category: event.target.value }))} value={recordEditForm.category}>{KNOWLEDGE_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}</select></label><label className={labelClass}>Title<input className={`${fieldClass} mt-1`} maxLength={180} onChange={(event) => setRecordEditForm((form) => ({ ...form, title: event.target.value }))} required value={recordEditForm.title} /></label></div><label className={`${labelClass} block`}>Keywords<input className={`${fieldClass} mt-1`} onChange={(event) => setRecordEditForm((form) => ({ ...form, keywords: event.target.value }))} value={recordEditForm.keywords} /></label><div className="grid gap-3 lg:grid-cols-3">{[['contentEn','English'],['contentUr','Urdu'],['contentPs','Pashto']].map(([key,label]) => <label className={labelClass} key={key}>{label}<textarea className={`${fieldClass} mt-1 min-h-24`} onChange={(event) => setRecordEditForm((form) => ({ ...form, [key]: event.target.value }))} required value={recordEditForm[key]} /></label>)}</div><div className="grid gap-3 sm:grid-cols-3"><label className={labelClass}>Source label<input className={`${fieldClass} mt-1`} onChange={(event) => setRecordEditForm((form) => ({ ...form, sourceTitle: event.target.value }))} required value={recordEditForm.sourceTitle} /></label><label className={labelClass}>Source document ref / URL<input className={`${fieldClass} mt-1`} onChange={(event) => setRecordEditForm((form) => ({ ...form, sourceLocator: event.target.value }))} required value={recordEditForm.sourceLocator} /></label><label className={labelClass}>Checked date<input className={`${fieldClass} mt-1`} onChange={(event) => setRecordEditForm((form) => ({ ...form, sourceCheckedAt: event.target.value }))} required type="date" value={recordEditForm.sourceCheckedAt} /></label></div><div className="flex justify-end gap-2 border-t border-slate-100 pt-3"><button className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold" onClick={() => { setEditingRecord(null); setRecordEditForm(null); }} type="button">Cancel</button><button className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50" disabled={busyId === editingRecord.id || remoteNeedsToken} type="submit">{busyId === editingRecord.id ? 'Saving…' : 'Save record'}</button></div></form></section></div>}
       {isClearAuditOpen && <div className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/50 p-4" role="presentation"><section aria-labelledby="clear-governance-audit-title" aria-modal="true" className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl" role="dialog"><h2 className="text-base font-bold" id="clear-governance-audit-title">Clear governance audit logs?</h2><p className="mt-2 text-sm text-slate-600">This permanently removes the current audit log entries. Governance records and drafts will not be changed.</p><div className="mt-5 flex justify-end gap-2"><button className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold" disabled={busyId === 'clear-audit'} onClick={() => setIsClearAuditOpen(false)} type="button">Cancel</button><button className="rounded-lg bg-rose-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50" disabled={busyId === 'clear-audit'} onClick={handleClearAuditLogs} type="button">{busyId === 'clear-audit' ? 'Clearing…' : 'Clear audit logs'}</button></div></section></div>}
       {isAddRecordOpen && <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-3 sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) setIsAddRecordOpen(false); }}><section aria-labelledby="governance-add-record-title" aria-modal="true" className="max-h-[92dvh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-6" role="dialog"><div className="mb-4 flex items-start justify-between gap-3"><div><h2 className="text-lg font-bold" id="governance-add-record-title">Create Verified Multilingual Draft</h2><p className="mt-1 text-xs text-slate-500">Saved to the governance store as a pending human-review draft; it is not published.</p></div><button aria-label="Close add record form" className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm" onClick={() => setIsAddRecordOpen(false)} type="button">×</button></div><form className="space-y-3" onSubmit={handleAddRecord}><div className="grid gap-3 sm:grid-cols-2"><label className={labelClass}>Category<select className={`${fieldClass} mt-1`} onChange={(event) => setNewRecord((current) => ({ ...current, category: event.target.value }))} value={newRecord.category}>{KNOWLEDGE_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}</select></label><label className={labelClass}>Title<input className={`${fieldClass} mt-1`} maxLength={180} onChange={(event) => setNewRecord((current) => ({ ...current, title: event.target.value }))} required value={newRecord.title} /></label></div><label className={`${labelClass} block`}>Search keywords (comma-separated)<input className={`${fieldClass} mt-1`} maxLength={500} onChange={(event) => setNewRecord((current) => ({ ...current, keywords: event.target.value }))} required value={newRecord.keywords} /></label><div className="grid gap-3 lg:grid-cols-3"><label className={labelClass}>English (EN)<textarea className={`${fieldClass} mt-1 min-h-24`} maxLength={2000} onChange={(event) => setNewRecord((current) => ({ ...current, contentEn: event.target.value }))} required value={newRecord.contentEn} /></label><label className={labelClass}>Urdu (UR)<textarea className={`${fieldClass} mt-1 min-h-24`} dir="rtl" maxLength={2000} onChange={(event) => setNewRecord((current) => ({ ...current, contentUr: event.target.value }))} required value={newRecord.contentUr} /></label><label className={labelClass}>Pashto (PS)<textarea className={`${fieldClass} mt-1 min-h-24`} dir="rtl" maxLength={2000} onChange={(event) => setNewRecord((current) => ({ ...current, contentPs: event.target.value }))} required value={newRecord.contentPs} /></label></div><div className="grid gap-3 sm:grid-cols-3"><label className={labelClass}>Source label<input className={`${fieldClass} mt-1`} maxLength={180} onChange={(event) => setNewRecord((current) => ({ ...current, sourceTitle: event.target.value }))} required value={newRecord.sourceTitle} /></label><label className={labelClass}>Source document ref / HTTPS URL<input className={`${fieldClass} mt-1`} maxLength={500} onChange={(event) => setNewRecord((current) => ({ ...current, sourceLocator: event.target.value }))} placeholder="/admission or https://…" required value={newRecord.sourceLocator} /></label><label className={labelClass}>Source checked date<input className={`${fieldClass} mt-1`} onChange={(event) => setNewRecord((current) => ({ ...current, sourceCheckedAt: event.target.value }))} required type="date" value={newRecord.sourceCheckedAt} /></label></div><div className="flex justify-end gap-2 border-t border-slate-100 pt-3"><button className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold" onClick={() => setIsAddRecordOpen(false)} type="button">Cancel</button><button className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50" disabled={busyId === 'new-record' || remoteNeedsToken} type="submit">{busyId === 'new-record' ? 'Saving…' : 'Save for Human Review'}</button></div>{remoteNeedsToken && <p className="text-xs text-amber-800">Sign in with an admin or staff account to manage governance data.</p>}</form></section></div>}
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div><p className="text-xs font-semibold text-slate-700">Agent 1 governance review</p><p className="mt-1 text-[11px] text-slate-500">Read-only content audit · no public content is changed</p></div>
-          <button id="governance-run-review" type="button" onClick={runReview} disabled={remoteNeedsToken || isScanning} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-teal-800 disabled:cursor-wait disabled:opacity-60"><RefreshCw className={isScanning ? 'animate-spin' : ''} size={15} />{isScanning ? 'Scanning…' : 'Run Agent 1 Audit Scan'}</button>
+          <button id="governance-run-review" type="button" onClick={() => runReview({ manual: true })} disabled={remoteNeedsToken || isScanning} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-teal-800 disabled:cursor-wait disabled:opacity-60"><RefreshCw className={isScanning ? 'animate-spin' : ''} size={15} />{isScanning ? 'Scanning…' : 'Run Agent 1 Audit Scan'}</button>
         </div>
         {false ? (
           <div className="mt-4 space-y-3 rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs leading-relaxed text-sky-950 dark:border-sky-900 dark:bg-sky-950/30 dark:text-sky-100">
@@ -601,22 +704,24 @@ export default function CollegeDostGovernancePanel() {
 
       {(notice || error) && <div className={`rounded-xl border p-3 text-sm ${error ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`} role={error ? 'alert' : 'status'}>{notice}{error && <p className="mt-1 text-xs">{error}</p>}</div>}
 
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section aria-label="Governance overview" className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         {[
-          ['Approved KB Records', store.approvedKnowledge.length, 'View All Records'],
-          ['Pending Review Drafts', activeDrafts.length, 'Pending Approval'],
-          ['Audit Log Entries', store.auditLog.length, 'Active Audit'],
-          ['Integration Status', storageMode, storageMode === 'Connected (Supabase)' ? 'Live database with RLS' : 'Automatic offline fallback']
-        ].map(([title, value, note]) => <article key={title} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-xs text-slate-500">{title}</p><p className="mt-2 text-lg font-bold">{value}</p><p className="mt-1 text-[11px] font-semibold text-emerald-700">{note}</p></article>)}
+          ['Approved KB Records', activeApprovedCount, 'View records', 'governance-approved-records'],
+          ['Pending Drafts', activeDrafts.length, 'Review drafts', 'governance-pending-drafts'],
+          ['Audit Log', store.auditLog.length, 'View recent actions', 'governance-audit-log'],
+          ['Sync Status', storageMode, storageMode === 'Connected (Supabase)' ? 'Live database with RLS' : 'Automatic offline fallback', 'governance-sync-status']
+        ].map(([title, value, note, target]) => <button key={title} className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left shadow-sm transition hover:border-emerald-300 hover:shadow focus:outline-none focus:ring-2 focus:ring-emerald-500/40" onClick={() => scrollToGovernanceSection(target)} type="button"><span className="block truncate text-[11px] text-slate-500">{title}</span><span className="mt-1 block truncate text-base font-bold leading-tight text-slate-900">{value}</span><span className="mt-1 block truncate text-[10px] font-semibold text-emerald-700">{note}</span></button>)}
       </section>
 
       <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(260px,0.8fr)]">
-      <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3"><div><h3 className="text-sm font-bold">Approved KB Records Management</h3><p className="mt-1 text-xs text-slate-500">Verified knowledge available to College Dost AI</p></div><button className="rounded-lg bg-emerald-700 px-3 py-2 text-[11px] font-bold text-white" onClick={() => setIsAddRecordOpen(true)} type="button">+ Add New Record</button></div>
-        <div className="overflow-x-auto"><table className="w-full min-w-[580px] text-left text-xs"><thead className="bg-slate-50 text-[10px] uppercase text-slate-500"><tr><th className="px-4 py-2">ID / Ref</th><th className="px-3 py-2">Category</th><th className="px-3 py-2">Title (EN / UR / PS)</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Last Updated</th></tr></thead><tbody className="divide-y divide-slate-100">{store.approvedKnowledge.slice(0, 8).map((entry) => <tr key={entry.id}><td className="px-4 py-2">{entry.id}</td><td className="px-3 py-2">{entry.category}</td><td className="max-w-[260px] truncate px-3 py-2 font-semibold">{entry.title}</td><td className="px-3 py-2 text-emerald-700">Verified</td><td className="whitespace-nowrap px-3 py-2 text-slate-500">{entry.updatedAt ? new Date(entry.updatedAt).toLocaleDateString() : '—'}</td></tr>)}</tbody></table></div>
+      <section id="governance-approved-records" className="min-w-0 scroll-mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3"><div><h3 className="text-sm font-bold">Approved KB Records</h3><p className="mt-1 text-xs text-slate-500">{activeApprovedCount} visible to College Dost AI · {store.approvedKnowledge.length - activeApprovedCount} hidden</p></div><button className="rounded-lg bg-emerald-700 px-3 py-2 text-[11px] font-bold text-white" onClick={() => setIsAddRecordOpen(true)} type="button">+ Add New Record</button></div>
+        <div className="flex flex-col gap-2 border-b border-slate-100 p-3 sm:flex-row"><label className="flex-1"><span className="sr-only">Search approved records</span><input className={`${fieldClass} py-2 text-xs`} onChange={(event) => { setRecordSearch(event.target.value); setRecordPage(1); }} placeholder="Search records, content, or keywords" type="search" value={recordSearch} /></label><label><span className="sr-only">Filter approved records by category</span><select className={`${fieldClass} py-2 text-xs sm:min-w-44`} onChange={(event) => { setRecordCategory(event.target.value); setRecordPage(1); }} value={recordCategory}><option value="all">All categories</option>{recordCategories.map((category) => <option key={category} value={category}>{category}</option>)}</select></label></div>
+        <div className="overflow-x-auto"><table className="w-full min-w-[890px] text-left text-xs"><thead className="bg-slate-50 text-[10px] uppercase text-slate-500"><tr><th className="px-4 py-2">ID / Ref</th><th className="px-3 py-2">Category</th><th className="px-3 py-2">Title</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Last Updated</th><th className="px-3 py-2">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{visibleRecords.map((entry) => <tr key={entry.id}><td className="px-4 py-2">{entry.refKey || entry.id}</td><td className="px-3 py-2">{entry.category}</td><td className="max-w-[220px] truncate px-3 py-2 font-semibold">{entry.title}</td><td className={`px-3 py-2 font-semibold ${entry.archivedAt ? 'text-slate-500' : 'text-emerald-700'}`}>{entry.archivedAt ? 'Hidden' : 'Verified'}</td><td className="whitespace-nowrap px-3 py-2 text-slate-500">{entry.updatedAt ? new Date(entry.updatedAt).toLocaleDateString() : '—'}</td><td className="px-3 py-2"><div className="flex gap-1.5"><button className="rounded border border-slate-300 px-2 py-1 text-[10px] font-semibold" disabled={Boolean(busyId) || remoteNeedsToken} onClick={() => startEditingRecord(entry)} type="button">Edit</button><button className="rounded border border-amber-300 px-2 py-1 text-[10px] font-semibold text-amber-800" disabled={busyId === entry.id || remoteNeedsToken} onClick={() => handleArchiveRecord(entry)} type="button">{entry.archivedAt ? 'Unhide' : 'Archive'}</button><button className="rounded border border-rose-300 px-2 py-1 text-[10px] font-semibold text-rose-700" disabled={busyId === entry.id || remoteNeedsToken} onClick={() => handleDeleteRecord(entry)} type="button">Delete</button></div></td></tr>)}{visibleRecords.length === 0 && <tr><td className="px-4 py-7 text-center text-slate-500" colSpan={6}>No matching approved records.</td></tr>}</tbody></table></div>
+        <div className="flex items-center justify-between border-t border-slate-100 px-4 py-2 text-[11px] text-slate-500"><span>{filteredRecords.length === 0 ? '0 records' : `Showing ${(currentRecordPage - 1) * recordPageSize + 1}–${Math.min(currentRecordPage * recordPageSize, filteredRecords.length)} of ${filteredRecords.length}`}</span><div className="flex gap-2"><button className="rounded border border-slate-300 px-2.5 py-1 disabled:opacity-40" disabled={currentRecordPage <= 1} onClick={() => setRecordPage((page) => page - 1)} type="button">Previous</button><span className="self-center">{currentRecordPage} / {recordPageCount}</span><button className="rounded border border-slate-300 px-2.5 py-1 disabled:opacity-40" disabled={currentRecordPage >= recordPageCount} onClick={() => setRecordPage((page) => page + 1)} type="button">Next</button></div></div>
       </section>
       <aside className="space-y-4">
-        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="text-sm font-bold">Supabase Governance Sync</h3><div className={`mt-3 rounded-lg border px-3 py-2 text-xs font-semibold ${storageMode === 'Connected (Supabase)' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>{storageMode}</div><p className="mt-2 text-[11px] text-slate-500">Last scan: {lastReviewedAt || 'Not run this session'}</p></section>
+        <section id="governance-sync-status" className="scroll-mt-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="text-sm font-bold">Supabase Governance Sync</h3><div className={`mt-3 rounded-lg border px-3 py-2 text-xs font-semibold ${storageMode === 'Connected (Supabase)' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>{storageMode}</div><p className="mt-2 text-[11px] text-slate-500">Last scan: {lastReviewedAt || 'Not run this session'}</p></section>
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="mb-3 text-sm font-bold">RBAC Boundaries & Agent Access Control</h3>{[['Public Visitor','Read-only approved knowledge and public pages.'],['Prospective Student','Admissions guidance and upload workflow.'],['Authenticated Student','Student resources and application access.'],['Faculty / Admin Staff','Review drafts; no self-approval.'],['Principal / System Admin','Approve verified knowledge and inspect audit logs.']].map(([role, detail]) => <div key={role} className="border-t border-slate-100 py-2 first:border-0 first:pt-0"><span className="rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-800">{role}</span><p className="mt-1 text-[11px] leading-relaxed text-slate-600">{detail}</p></div>)}</section>
       </aside>
       </div>
@@ -679,7 +784,7 @@ export default function CollegeDostGovernancePanel() {
       </section>
       </details>
 
-      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <section id="governance-pending-drafts" className="scroll-mt-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="mb-4 flex items-center justify-between gap-3">
           <div>
             <h3 className="font-bold text-slate-900 dark:text-white">Drafts requiring review</h3>
@@ -749,11 +854,12 @@ export default function CollegeDostGovernancePanel() {
         )}
       </section>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+      <section id="governance-audit-log" className="scroll-mt-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
           <ClipboardCheck className="h-5 w-5 text-teal-700 dark:text-teal-300" />
           <h3 className="font-bold text-slate-900 dark:text-white">Governance audit log</h3>
+          <p className="text-[10px] text-slate-500">Latest {Math.min(store.auditLog.length, 200)} entries</p>
           </div>
           <div className="flex gap-2">
             <button className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200" disabled={busyId === 'refresh'} onClick={handleRefreshGovernance} type="button"><RefreshCw className={busyId === 'refresh' ? 'animate-spin' : ''} size={13} />Refresh</button>

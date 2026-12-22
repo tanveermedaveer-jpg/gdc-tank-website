@@ -33,7 +33,7 @@ export default function CollegeDostWidget() {
   const [isOpen, setIsOpen] = useState(false);
   const [input, setInput] = useState('');
   const [approvedKnowledge, setApprovedKnowledge] = useState(() => (
-    isSupabaseConfigured ? [] : getCollegeKnowledgeStore().approvedKnowledge
+    isSupabaseConfigured ? [] : getCollegeKnowledgeStore().approvedKnowledge.filter((entry) => !entry.archivedAt)
   ));
   const [messages, setMessages] = useState(() => [
     { id: 0, role: 'assistant', text: getWelcomeMessage(initialLanguage) }
@@ -60,7 +60,7 @@ export default function CollegeDostWidget() {
       .then((records) => { if (active) setApprovedKnowledge(records); })
       .catch((error) => {
         if (!active) return;
-        if (canFallbackToLocal(error)) setApprovedKnowledge(getCollegeKnowledgeStore().approvedKnowledge);
+        if (canFallbackToLocal(error)) setApprovedKnowledge(getCollegeKnowledgeStore().approvedKnowledge.filter((entry) => !entry.archivedAt));
         else setApprovedKnowledge([]);
       });
     return () => { active = false; };
@@ -92,7 +92,7 @@ export default function CollegeDostWidget() {
           setApprovedKnowledge(currentApprovedKnowledge);
         } catch (knowledgeError) {
           if (canFallbackToLocal(knowledgeError)) {
-            currentApprovedKnowledge = getCollegeKnowledgeStore().approvedKnowledge;
+            currentApprovedKnowledge = getCollegeKnowledgeStore().approvedKnowledge.filter((entry) => !entry.archivedAt);
             setApprovedKnowledge(currentApprovedKnowledge);
           } else {
             currentApprovedKnowledge = [];

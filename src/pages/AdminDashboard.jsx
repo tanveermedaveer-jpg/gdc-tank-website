@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 
 import principalImg from '../assets/principal.jpg';
+import collegeDostEmblem from '../assets/college-dost-ai-emblem.png';
 import NoticeBoardAdmin from '../components/NoticeBoardAdmin';
 import CollegeDostGovernancePanel from '../components/CollegeDostGovernancePanel';
 import {
@@ -1550,13 +1551,6 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
               <Settings className="w-5 h-5 text-slate-400" />
               <span>Settings</span>
             </button>
-            <button
-              onClick={() => handleTabSelect('ai_governance')}
-              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-left ${activeTab === 'ai_governance' ? 'bg-[#13485b] text-white font-semibold shadow-md' : 'text-slate-300 hover:bg-[#0a3345] hover:text-white'}`}
-            >
-              <Bot className="w-5 h-5 text-teal-400" />
-              <span>AI Governance (College Dost)</span>
-            </button>
           </nav>
         </div>
 
@@ -1596,8 +1590,10 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-teal-200 bg-teal-50 text-teal-700 shadow-sm dark:border-teal-900 dark:bg-teal-950/60 dark:text-teal-300">
-              <PageIcon className="h-6 w-6" />
+            <div className={`flex h-12 w-12 shrink-0 items-center justify-center text-teal-700 shadow-sm ${activeTab === 'ai_governance' ? 'rounded-full border border-amber-300 bg-white p-0.5' : 'rounded-2xl border border-teal-200 bg-teal-50 dark:border-teal-900 dark:bg-teal-950/60 dark:text-teal-300'}`}>
+              {activeTab === 'ai_governance' ? (
+                <img alt="College Dost AI emblem" className="h-full w-full rounded-full border border-amber-300 bg-white p-1 object-contain" src={collegeDostEmblem} />
+              ) : <PageIcon className="h-6 w-6" />}
             </div>
             <div className="min-w-0">
               <span className="text-[10px] font-bold uppercase tracking-[.18em] text-teal-700 dark:text-teal-400">{pageMeta.eyebrow}</span>

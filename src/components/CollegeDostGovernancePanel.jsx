@@ -6,11 +6,11 @@ import {
   FileText,
   Pencil,
   RefreshCw,
-  ShieldCheck,
   X
 } from 'lucide-react';
 import { subscribeHomeContent } from '../lib/adminApi';
 import { DEFAULT_HOME_CONTENT } from '../lib/siteContentDefaults';
+import collegeDostEmblem from '../assets/college-dost-ai-emblem.png';
 import {
   approveKnowledgeDraft,
   createKnowledgeDraftFromFinding,
@@ -334,12 +334,12 @@ export default function CollegeDostGovernancePanel() {
   const canReviewDrafts = !REMOTE_BACKEND_ENABLED || store.currentActor?.permissions?.canReviewDrafts === true;
 
   return (
-    <div className="space-y-4 text-slate-900">
+    <div className="flex flex-col gap-4 text-slate-900">
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex gap-3">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700 dark:bg-teal-950/50 dark:text-teal-300">
-              <ShieldCheck className="h-5 w-5" />
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-amber-300 bg-white p-1 shadow-sm">
+              <img alt="College Dost AI emblem" className="h-full w-full rounded-full object-contain" src={collegeDostEmblem} />
             </span>
             <div>
               <p className="text-xs font-semibold text-slate-500">AI Governance / Agent 1 Console</p>
@@ -444,7 +444,7 @@ export default function CollegeDostGovernancePanel() {
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
       {notice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
 
-      <details id="governance-findings" className="rounded-xl border border-slate-200 bg-white shadow-sm">
+      <details id="governance-findings" className="order-last rounded-xl border border-slate-200 bg-white shadow-sm">
       <summary className="cursor-pointer px-4 py-3 text-sm font-bold">Audit findings & draft preparation ({findings.length})</summary>
       <section className="border-t border-slate-100 p-4">
         <div className="mb-4 flex items-center justify-between gap-3">

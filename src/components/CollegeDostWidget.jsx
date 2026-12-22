@@ -1,13 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { MessageCircle, Send, X } from 'lucide-react';
+import { ArrowRight, Send, X } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { getCollegeDostReply, getGuideCopy, getQuickLinks, GUIDE_LANGUAGES } from '../lib/collegeDostGuide';
 import { getGuideReplyWithLocalFallback } from '../services/googleBackendClient';
-import collegeEmblem from '../assets/logo.jpg';
+import collegeEmblem from '../assets/college-dost-ai-emblem.png';
 
 const MAX_MESSAGE_LENGTH = 500;
 const QUICK_ACTION_IDS = new Set(['admission', 'apply', 'merit', 'payment', 'contact']);
+const QUICK_ACTION_LABELS = {
+  admission: 'Admission Guide',
+  apply: 'Online Admission',
+  merit: 'Merit Lists',
+  payment: 'Fee Verification',
+  contact: 'Contact'
+};
 
 function getWelcomeMessage(language) {
   if (language === 'en') {
@@ -85,7 +92,9 @@ export default function CollegeDostWidget() {
   };
 
   const renderLink = (link) => {
-    const className = 'inline-flex max-w-full items-center rounded-full border border-teal-200 bg-white px-3 py-1.5 text-xs font-semibold text-teal-800 transition hover:border-teal-400 hover:bg-teal-50 focus:outline-none focus:ring-2 focus:ring-teal-500 dark:border-teal-800 dark:bg-slate-900 dark:text-teal-200 dark:hover:bg-slate-800';
+    const className = 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-teal-800 transition hover:border-teal-500 hover:bg-teal-50 focus:outline-none focus:ring-2 focus:ring-teal-500';
+    const label = language === 'en' ? QUICK_ACTION_LABELS[link.id] : link.label;
+    const chipContent = <><ArrowRight aria-hidden="true" size={12} /><span>{label}</span></>;
     if (link.external || link.kind === 'download') {
       return (
         <a
@@ -96,7 +105,7 @@ export default function CollegeDostWidget() {
           target={link.external ? '_blank' : undefined}
           rel={link.external ? 'noreferrer' : undefined}
         >
-          {link.label}
+          {chipContent}
         </a>
       );
     }
@@ -108,7 +117,7 @@ export default function CollegeDostWidget() {
         to={link.href}
         onClick={() => setIsOpen(false)}
       >
-        {link.label}
+        {chipContent}
       </Link>
     );
   };
@@ -125,7 +134,7 @@ export default function CollegeDostWidget() {
         >
           <header className="flex items-center justify-between gap-3 bg-[#0B523B] px-4 py-4 text-white sm:px-5">
             <div className="flex min-w-0 items-center gap-2.5">
-              <img alt="College Dost AI emblem" className="h-12 w-12 shrink-0 rounded-full border-2 border-white/70 object-cover" src={collegeEmblem} />
+              <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border border-amber-300/80 bg-white p-1 shadow-sm"><img alt="College Dost AI emblem" className="h-full w-full rounded-full object-contain" src={collegeEmblem} /></span>
               <div className="min-w-0">
                 <h2 id="college-dost-title" className="truncate text-base font-bold">College Dost AI</h2>
                 <p className="text-[11px] leading-snug text-emerald-100">Official Institutional Agent | Govt. Captain Ashfaq Shaheed Degree College, Tank</p>
@@ -156,7 +165,7 @@ export default function CollegeDostWidget() {
 
           <div
             aria-live="polite"
-            className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-gradient-to-b from-emerald-50/60 to-white p-4 sm:p-5"
+            className="min-h-[10rem] flex-1 space-y-3 overflow-y-auto bg-gradient-to-b from-emerald-50/60 to-white p-4 sm:min-h-[13rem] sm:p-5"
           >
             {messages.map((message) => (
               <div
@@ -208,7 +217,7 @@ export default function CollegeDostWidget() {
             <div ref={messagesEndRef} />
           </div>
 
-          <nav aria-label={copy.quickLinks} className="flex flex-nowrap gap-1.5 overflow-x-auto border-y border-slate-200 bg-slate-50 px-4 py-2.5 sm:px-5">
+          <nav aria-label={copy.quickLinks} className="flex min-h-11 flex-nowrap items-center gap-1.5 overflow-x-auto border-y border-slate-200 bg-slate-50 px-4 py-2 sm:px-5">
             {quickLinks.map(renderLink)}
           </nav>
 
@@ -250,7 +259,7 @@ export default function CollegeDostWidget() {
         onClick={() => setIsOpen((current) => !current)}
         type="button"
       >
-        {isOpen ? <X size={20} aria-hidden="true" /> : <MessageCircle size={20} aria-hidden="true" />}
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-amber-300/80 bg-white p-0.5"><img alt="" aria-hidden="true" className="h-full w-full rounded-full object-contain" src={collegeEmblem} /></span>
         <span>College Dost AI</span>
       </button>}
     </div>

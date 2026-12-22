@@ -10,7 +10,6 @@ import {
 } from 'lucide-react';
 import { subscribeHomeContent } from '../lib/adminApi';
 import { DEFAULT_HOME_CONTENT } from '../lib/siteContentDefaults';
-import collegeDostEmblem from '../assets/college-dost-ai-emblem.png';
 import {
   approveKnowledgeDraft,
   createKnowledgeDraftFromFinding,
@@ -189,7 +188,21 @@ export default function CollegeDostGovernancePanel() {
   const [publicContent, setPublicContent] = useState(DEFAULT_HOME_CONTENT);
   const [findings, setFindings] = useState([]);
   const [lastReviewedAt, setLastReviewedAt] = useState('');
+  const [isScanning, setIsScanning] = useState(false);
   const [editingDraftId, setEditingDraftId] = useState(null);
+  const [isAddRecordOpen, setIsAddRecordOpen] = useState(false);
+  const [showAllFindings, setShowAllFindings] = useState(false);
+  const [newRecord, setNewRecord] = useState({
+    category: 'institution',
+    title: '',
+    keywords: '',
+    contentEn: '',
+    contentUr: '',
+    contentPs: '',
+    sourceTitle: '',
+    sourceLocator: '',
+    sourceCheckedAt: new Date().toISOString().slice(0, 10)
+  });
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -224,26 +237,34 @@ export default function CollegeDostGovernancePanel() {
   useEffect(() => subscribeHomeContent(setPublicContent), []);
 
   const runReview = useCallback(async () => {
+    setIsScanning(true);
+    setError('');
+    setNotice('Agent 1 audit scan is running…');
     if (REMOTE_BACKEND_ENABLED && !activeAdminToken) {
       setFindings([]);
       setNotice('Enter the Google backend admin token to load and review remote knowledge.');
+      setIsScanning(false);
       return;
     }
     try {
       const currentStore = REMOTE_BACKEND_ENABLED
         ? await getGoogleAdminStore(activeAdminToken)
         : getCollegeKnowledgeStore();
-      setStore(currentStore);
-      setFindings(reviewCollegeContent({
+      const reviewFindings = reviewCollegeContent({
         approvedKnowledge: currentStore.approvedKnowledge,
         publicContent
-      }));
-      setLastReviewedAt(new Date().toLocaleString());
-      setError('');
-      setNotice('Read-only review complete. No public page content was changed.');
+      });
+      setStore(currentStore);
+      setFindings(reviewFindings);
+      const completedAt = new Date().toLocaleString();
+      setLastReviewedAt(completedAt);
+      setNotice(`Audit scan completed at ${completedAt}. ${reviewFindings.length} finding(s) require review.`);
     } catch (reviewError) {
       console.error('College Dost content review failed:', reviewError);
       setError(reviewError.message || 'Content review could not be completed.');
+      setNotice('Audit scan failed. Review the message below and try again.');
+    } finally {
+      setIsScanning(false);
     }
   }, [activeAdminToken, publicContent]);
 
@@ -267,6 +288,56 @@ export default function CollegeDostGovernancePanel() {
     } catch (createError) {
       console.error('Unable to create College Dost knowledge draft:', createError);
       setError(createError.message || 'Draft could not be created.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleAddRecord = async (event) => {
+    event.preventDefault();
+    const timestamp = Date.now();
+    const sourceId = `source-manual-${timestamp}`;
+    const finding = {
+      id: `missing_required_field:manual-${timestamp}`,
+      code: 'missing_required_field',
+      field: 'manual_record',
+      category: newRecord.category,
+      source: {
+        id: sourceId,
+        kind: 'human_confirmation',
+        title: newRecord.sourceTitle.trim(),
+        locator: newRecord.sourceLocator.trim(),
+        checkedAt: new Date(`${newRecord.sourceCheckedAt}T00:00:00`).toISOString()
+      }
+    };
+    const form = {
+      ...newRecord,
+      sourceId,
+      sourceKind: 'human_confirmation',
+      validFrom: '',
+      validUntil: ''
+    };
+
+    setBusyId('new-record');
+    setError('');
+    setNotice('Saving this record as a draft for human review…');
+    try {
+      const createdStore = REMOTE_BACKEND_ENABLED
+        ? await createGoogleDraft(finding, activeAdminToken)
+        : await createKnowledgeDraftFromFinding(finding);
+      const draft = [...createdStore.pendingDrafts].reverse().find((item) => item.findingId === finding.id);
+      if (!draft) throw new Error('The new draft was not returned by the governance store.');
+      const savedStore = REMOTE_BACKEND_ENABLED
+        ? await saveGoogleDraft(draft.id, form, activeAdminToken)
+        : await saveKnowledgeDraft(draft.id, form);
+      setStore(savedStore);
+      setIsAddRecordOpen(false);
+      setNewRecord({ category: 'institution', title: '', keywords: '', contentEn: '', contentUr: '', contentPs: '', sourceTitle: '', sourceLocator: '', sourceCheckedAt: new Date().toISOString().slice(0, 10) });
+      setNotice('Record saved as a pending human-review draft. It has not been published.');
+    } catch (saveError) {
+      console.error('Unable to create governance record draft:', saveError);
+      setError(saveError.message || 'The record could not be saved.');
+      setNotice('Record save failed. Correct the form or try again.');
     } finally {
       setBusyId('');
     }
@@ -335,29 +406,11 @@ export default function CollegeDostGovernancePanel() {
 
   return (
     <div className="flex flex-col gap-4 text-slate-900">
+      {isAddRecordOpen && <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-3 sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) setIsAddRecordOpen(false); }}><section aria-labelledby="governance-add-record-title" aria-modal="true" className="max-h-[92dvh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-6" role="dialog"><div className="mb-4 flex items-start justify-between gap-3"><div><h2 className="text-lg font-bold" id="governance-add-record-title">Create Verified Multilingual Draft</h2><p className="mt-1 text-xs text-slate-500">Saved to the governance store as a pending human-review draft; it is not published.</p></div><button aria-label="Close add record form" className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm" onClick={() => setIsAddRecordOpen(false)} type="button">×</button></div><form className="space-y-3" onSubmit={handleAddRecord}><div className="grid gap-3 sm:grid-cols-2"><label className={labelClass}>Category<select className={`${fieldClass} mt-1`} onChange={(event) => setNewRecord((current) => ({ ...current, category: event.target.value }))} value={newRecord.category}>{KNOWLEDGE_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}</select></label><label className={labelClass}>Title<input className={`${fieldClass} mt-1`} maxLength={180} onChange={(event) => setNewRecord((current) => ({ ...current, title: event.target.value }))} required value={newRecord.title} /></label></div><label className={`${labelClass} block`}>Search keywords (comma-separated)<input className={`${fieldClass} mt-1`} maxLength={500} onChange={(event) => setNewRecord((current) => ({ ...current, keywords: event.target.value }))} required value={newRecord.keywords} /></label><div className="grid gap-3 lg:grid-cols-3"><label className={labelClass}>English (EN)<textarea className={`${fieldClass} mt-1 min-h-24`} maxLength={2000} onChange={(event) => setNewRecord((current) => ({ ...current, contentEn: event.target.value }))} required value={newRecord.contentEn} /></label><label className={labelClass}>Urdu (UR)<textarea className={`${fieldClass} mt-1 min-h-24`} dir="rtl" maxLength={2000} onChange={(event) => setNewRecord((current) => ({ ...current, contentUr: event.target.value }))} required value={newRecord.contentUr} /></label><label className={labelClass}>Pashto (PS)<textarea className={`${fieldClass} mt-1 min-h-24`} dir="rtl" maxLength={2000} onChange={(event) => setNewRecord((current) => ({ ...current, contentPs: event.target.value }))} required value={newRecord.contentPs} /></label></div><div className="grid gap-3 sm:grid-cols-3"><label className={labelClass}>Source label<input className={`${fieldClass} mt-1`} maxLength={180} onChange={(event) => setNewRecord((current) => ({ ...current, sourceTitle: event.target.value }))} required value={newRecord.sourceTitle} /></label><label className={labelClass}>Source document ref / HTTPS URL<input className={`${fieldClass} mt-1`} maxLength={500} onChange={(event) => setNewRecord((current) => ({ ...current, sourceLocator: event.target.value }))} placeholder="/admission or https://…" required value={newRecord.sourceLocator} /></label><label className={labelClass}>Source checked date<input className={`${fieldClass} mt-1`} onChange={(event) => setNewRecord((current) => ({ ...current, sourceCheckedAt: event.target.value }))} required type="date" value={newRecord.sourceCheckedAt} /></label></div><div className="flex justify-end gap-2 border-t border-slate-100 pt-3"><button className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold" onClick={() => setIsAddRecordOpen(false)} type="button">Cancel</button><button className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50" disabled={busyId === 'new-record' || remoteNeedsToken} type="submit">{busyId === 'new-record' ? 'Saving…' : 'Save for Human Review'}</button></div>{remoteNeedsToken && <p className="text-xs text-amber-800">Connect the governance token before adding a remote draft.</p>}</form></section></div>}
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex gap-3">
-            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-amber-300 bg-white p-1 shadow-sm">
-              <img alt="College Dost AI emblem" className="h-full w-full rounded-full object-contain" src={collegeDostEmblem} />
-            </span>
-            <div>
-              <p className="text-xs font-semibold text-slate-500">AI Governance / Agent 1 Console</p>
-              <h2 className="text-lg font-bold text-slate-900">College Dost AI Governance Console</h2>
-              <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                Reviews approved knowledge, public route coverage, static announcement title/date metadata, and allow-listed homepage notice fields. Findings are recommendations, not new facts. Drafts never publish live pages and require verified source details plus a separate admin approval.
-              </p>
-            </div>
-          </div>
-          <button
-            id="governance-run-review"
-            type="button"
-            onClick={runReview}
-            disabled={remoteNeedsToken}
-            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-teal-800"
-          >
-            <RefreshCw size={15} /> Run Agent 1 Audit Scan
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div><p className="text-xs font-semibold text-slate-700">Agent 1 governance review</p><p className="mt-1 text-[11px] text-slate-500">Read-only content audit · no public content is changed</p></div>
+          <button id="governance-run-review" type="button" onClick={runReview} disabled={remoteNeedsToken || isScanning} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-teal-800 disabled:cursor-wait disabled:opacity-60"><RefreshCw className={isScanning ? 'animate-spin' : ''} size={15} />{isScanning ? 'Scanning…' : 'Run Agent 1 Audit Scan'}</button>
         </div>
         {REMOTE_BACKEND_ENABLED ? (
           <div className="mt-4 space-y-3 rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs leading-relaxed text-sky-950 dark:border-sky-900 dark:bg-sky-950/30 dark:text-sky-100">
@@ -421,6 +474,8 @@ export default function CollegeDostGovernancePanel() {
         {lastReviewedAt && <p className="mt-3 text-[11px] text-slate-400">Last reviewed: {lastReviewedAt}</p>}
       </section>
 
+      {(notice || error) && <div className={`rounded-xl border p-3 text-sm ${error ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`} role={error ? 'alert' : 'status'}>{notice}{error && <p className="mt-1 text-xs">{error}</p>}</div>}
+
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {[
           ['Approved KB Records', store.approvedKnowledge.length, 'View All Records'],
@@ -432,7 +487,7 @@ export default function CollegeDostGovernancePanel() {
 
       <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(260px,0.8fr)]">
       <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3"><div><h3 className="text-sm font-bold">Approved KB Records Management</h3><p className="mt-1 text-xs text-slate-500">Verified knowledge available to College Dost AI</p></div><button className="rounded-lg bg-emerald-700 px-3 py-2 text-[11px] font-bold text-white" onClick={() => { const drawer = document.getElementById('governance-findings'); if (drawer) { drawer.open = true; drawer.scrollIntoView({ behavior: 'smooth', block: 'center' }); } }} type="button">+ Add New Record</button></div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3"><div><h3 className="text-sm font-bold">Approved KB Records Management</h3><p className="mt-1 text-xs text-slate-500">Verified knowledge available to College Dost AI</p></div><button className="rounded-lg bg-emerald-700 px-3 py-2 text-[11px] font-bold text-white" onClick={() => setIsAddRecordOpen(true)} type="button">+ Add New Record</button></div>
         <div className="overflow-x-auto"><table className="w-full min-w-[580px] text-left text-xs"><thead className="bg-slate-50 text-[10px] uppercase text-slate-500"><tr><th className="px-4 py-2">ID / Ref</th><th className="px-3 py-2">Category</th><th className="px-3 py-2">Title (EN / UR / PS)</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Last Updated</th></tr></thead><tbody className="divide-y divide-slate-100">{store.approvedKnowledge.slice(0, 8).map((entry) => <tr key={entry.id}><td className="px-4 py-2">{entry.id}</td><td className="px-3 py-2">{entry.category}</td><td className="max-w-[260px] truncate px-3 py-2 font-semibold">{entry.title}</td><td className="px-3 py-2 text-emerald-700">Verified</td><td className="whitespace-nowrap px-3 py-2 text-slate-500">{entry.updatedAt ? new Date(entry.updatedAt).toLocaleDateString() : '—'}</td></tr>)}</tbody></table></div>
       </section>
       <aside className="space-y-4">
@@ -440,9 +495,6 @@ export default function CollegeDostGovernancePanel() {
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="mb-3 text-sm font-bold">RBAC Boundaries & Agent Access Control</h3>{[['Public Visitor','Read-only approved knowledge and public pages.'],['Prospective Student','Admissions guidance and upload workflow.'],['Authenticated Student','Student resources and application access.'],['Faculty / Admin Staff','Review drafts; no self-approval.'],['Principal / System Admin','Approve verified knowledge and inspect audit logs.']].map(([role, detail]) => <div key={role} className="border-t border-slate-100 py-2 first:border-0 first:pt-0"><span className="rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-800">{role}</span><p className="mt-1 text-[11px] leading-relaxed text-slate-600">{detail}</p></div>)}</section>
       </aside>
       </div>
-
-      {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
-      {notice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
 
       <details id="governance-findings" className="order-last rounded-xl border border-slate-200 bg-white shadow-sm">
       <summary className="cursor-pointer px-4 py-3 text-sm font-bold">Audit findings & draft preparation ({findings.length})</summary>
@@ -458,7 +510,7 @@ export default function CollegeDostGovernancePanel() {
           <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">Run a review to check for missing category records, approvals or sources, stale or ambiguous dates, and conflicting details.</p>
         ) : (
           <div className="space-y-3">
-            {findings.map((finding) => {
+            {findings.slice(0, showAllFindings ? findings.length : 5).map((finding) => {
               const hasOpenDraft = activeDrafts.some((draft) => draft.findingId === finding.id);
               return (
                 <article key={finding.id} className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
@@ -499,6 +551,7 @@ export default function CollegeDostGovernancePanel() {
             })}
           </div>
         )}
+        {findings.length > 5 && <button className="mt-3 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700" onClick={() => setShowAllFindings((current) => !current)} type="button">{showAllFindings ? 'Show fewer findings' : `Show more findings (${findings.length - 5} remaining)`}</button>}
       </section>
       </details>
 

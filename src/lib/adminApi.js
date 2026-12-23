@@ -8,7 +8,7 @@ import {
 import { signOutLocalAdmin } from './adminAuth';
 import { supabase } from './supabase';
 import { DEFAULT_PAYMENT_GATEWAY_SETTINGS, isDuplicateTrxError, isValidTrxId, normalizeTrxId } from './paymentConfig';
-import { auditAdminAction, fetchApplications, fetchPublicFaculty, fetchPublicGallery, fetchPublicNotices, subscribeTable } from './supabaseData';
+import { auditAdminAction, fetchApplications, fetchPublicCirculars, fetchPublicFaculty, fetchPublicGallery, fetchPublicNotices, subscribeTable } from './supabaseData';
 import {
   clearOnlineAdmissions,
   deleteOnlineAdmission,
@@ -989,6 +989,21 @@ export const subscribeAnnouncements = (callback) => {
   return () => window.removeEventListener('casdct_local_storage_updated', notify);
 };
 
+export const subscribeCirculars = (callback) => {
+  let active = true;
+  const refresh = async () => {
+    try {
+      const rows = await fetchPublicCirculars();
+      if (active) callback(rows);
+    } catch (error) {
+      if (active) console.error('Circulars query failed:', error);
+    }
+  };
+  refresh();
+  const stop = subscribeTable('circulars', refresh);
+  return () => { active = false; stop(); };
+};
+
 export const subscribeHomeContent = (callback) => {
   let active = true;
   const refresh = async () => { try { const rows = await fetchPublicNotices(); if (active) callback({ notices: rows, tickerAnnouncements: rows.map((row) => row.title), noticeBoard: { ...DEFAULT_NOTICE_BOARD_CONTENT, announcements: rows.map((row) => ({ id: row.id, title: row.title, body: row.body, category: row.category, created_at: row.created_at })) } }); } catch (error) { if (active) console.error('Published notice query failed:', error); } };
@@ -1042,7 +1057,8 @@ export const subscribeLocalData = (typeOrCallback, maybeCallback) => {
   if (type === 'faculty') return subscribeFaculty(callback);
   if (type === 'gallery' || type === 'media') return subscribeApprovedGallery(callback);
   if (type === 'admissions') return subscribeAdmissions(callback);
-  if (type === 'notices' || type === 'circulars') return subscribeAnnouncements(callback);
+  if (type === 'notices') return subscribeAnnouncements(callback);
+  if (type === 'circulars') return subscribeCirculars(callback);
   if (type === 'settings') return subscribeHomeContent(callback);
   if (type === 'popup_notice' || type === 'popup' || type === 'popupNotice') return subscribePopupNotice(callback);
   if (type === 'payment' || type === 'payment_settings') return subscribePaymentSettings(callback);
@@ -1168,6 +1184,7 @@ export default {
   subscribeApprovedGallery,
   subscribeLocalChanges,
   subscribeAnnouncements,
+  subscribeCirculars,
   subscribeSiteContent,
   subscribeAdminData,
   subscribeFaculty,

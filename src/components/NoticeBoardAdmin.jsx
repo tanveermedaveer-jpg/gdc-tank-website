@@ -107,7 +107,7 @@ export default function NoticeBoardAdmin({ showToast }) {
   };
 
   return (
-    <div className="mx-auto w-full max-w-[1500px] space-y-5 px-4 pb-8">
+    <div className="w-full min-w-0 space-y-5 pb-8">
       <div className="rounded-2xl border border-teal-900/10 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div>
@@ -124,8 +124,8 @@ export default function NoticeBoardAdmin({ showToast }) {
         </div>
       </div>
 
-      <form id="notice-board-publish-form" onSubmit={handleSave} className="grid items-start gap-5 xl:grid-cols-2">
-        <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+      <form id="notice-board-publish-form" onSubmit={handleSave} className="grid min-w-0 items-start gap-5 xl:grid-cols-2">
+        <section className="min-w-0 space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
           <div className="border-b border-slate-100 pb-3 dark:border-slate-800">
             <h3 className="font-bold text-slate-900 dark:text-white">Published content</h3>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Each line in ticker, checklist, and Urdu instructions becomes one item.</p>
@@ -205,7 +205,7 @@ export default function NoticeBoardAdmin({ showToast }) {
             </div>
             <div className="portal-stage">
               <div className="portal-stage-backdrop" aria-hidden="true" />
-              <div className="portal-cards">
+              <div className="portal-cards" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
                 <article className="portal-card portal-main-card">
                   <header className="portal-card-heading">
                     <div className="portal-heading-title"><Bell size={16} /><h1>Official Announcement &amp; Notice Board <span lang="ur">| اہم اطلاع</span></h1></div>

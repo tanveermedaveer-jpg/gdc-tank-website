@@ -7,6 +7,7 @@ import {
 } from './siteContentDefaults';
 import { signOutLocalAdmin } from './adminAuth';
 import { supabase } from './supabase';
+import { DEFAULT_PAYMENT_GATEWAY_SETTINGS, isDuplicateTrxError, isValidTrxId, normalizeTrxId } from './paymentConfig';
 import { auditAdminAction, fetchApplications, fetchPublicFaculty, fetchPublicGallery, fetchPublicNotices, subscribeTable } from './supabaseData';
 import {
   clearOnlineAdmissions,
@@ -243,23 +244,16 @@ const DEFAULT_SETTINGS = {
   email: 'info@casdct.edu.pk',
   address: 'Captain Ashfaq Shaheed Degree College, Tank, Khyber Pakhtunkhwa, Pakistan',
   merit_list_live: true,
-  easypaisa_title: 'GDC Tank Admission Fund',
-  easypaisa_number: '0345-9876543',
-  fee_inter: 300,
-  fee_bs: 500,
-  payment_instructions: 'Please transfer the exact application processing fee via EasyPaisa App or *786# to the official college account above. After payment, enter your 11-digit TRX ID and upload a clear screenshot of the payment receipt slip for instant administrative verification.',
+  easypaisa_title: DEFAULT_PAYMENT_GATEWAY_SETTINGS.easypaisaTitle,
+  easypaisa_number: DEFAULT_PAYMENT_GATEWAY_SETTINGS.easypaisaNumber,
+  fee_inter: DEFAULT_PAYMENT_GATEWAY_SETTINGS.interFee,
+  fee_bs: DEFAULT_PAYMENT_GATEWAY_SETTINGS.bsFee,
+  payment_instructions: DEFAULT_PAYMENT_GATEWAY_SETTINGS.instructions,
   tickerAnnouncements: DEFAULT_NOTICE_BOARD_CONTENT.tickerAnnouncements,
   noticeBoard: DEFAULT_NOTICE_BOARD_CONTENT
 };
 
-// Default Payment Gateway & Fee Settings
-export const DEFAULT_PAYMENT_GATEWAY_SETTINGS = {
-  easypaisaTitle: 'GDC Tank Admission Fund',
-  easypaisaNumber: '0345-9876543',
-  interFee: 300,
-  bsFee: 500,
-  instructions: 'Please transfer the exact application processing fee via EasyPaisa App or *786# to the official college account above. After payment, enter your 11-digit TRX ID and upload a clear screenshot of the payment receipt slip for instant administrative verification.'
-};
+export { DEFAULT_PAYMENT_GATEWAY_SETTINGS } from './paymentConfig';
 
 // Default Dynamic Popup Notice Data
 export const DEFAULT_POPUP_NOTICE = {
@@ -488,15 +482,42 @@ export const adminRequest = async (action, payload = {}) => {
     return { username: profile?.full_name || auth.user?.email || 'Admin', admissions, faculty: await Promise.all(facultyRows.data.map(async (row) => normalizeFacultyItem({ ...row, id: row.id, name: row.full_name, photo_url: row.photo_path ? (await supabase.storage.from('gallery').createSignedUrl(row.photo_path, 3600)).data?.signedUrl || '' : '' }))), gallery: gallery.map(normalizeMediaItem), circulars: circularRows.data, notices: noticeRows.data, payments: paymentsResult.data, publishedMeritLists: await Promise.all(meritResult.data.map(async (row) => ({ ...row.data, id: row.id, title: row.title, program: row.program, file_path: row.file_path, pdf_url: (await supabase.storage.from('circulars').createSignedUrl(row.file_path, 3600)).data?.signedUrl || '' }))), settings: { ...DEFAULT_SETTINGS }, popupNotice: getStoredData(STORAGE_KEYS.POPUP_NOTICE, DEFAULT_POPUP_NOTICE) };
   }
   if (action === 'admin.admission.update') {
-    if (payload.feeVerified !== undefined) {
-      const { data: application } = await supabase.from('applications').select('id').eq('tracking_code', payload.regId).single();
-      const { error } = await supabase.from('payments').update({ status: payload.feeVerified ? 'verified' : 'rejected' }).eq('application_id', application.id);
-      if (error) throw error;
-      await auditAdminAction(payload.feeVerified ? 'payment.verified' : 'payment.rejected', { application_id: application.id });
-    }
+    if (payload.feeVerified !== undefined) throw new Error('Payment approval and rejection are available only in Fee Records.');
     const updated = await updateOnlineAdmission(payload.regId, payload);
     await auditAdminAction('application.updated', { tracking_code: payload.regId, changes: Object.keys(payload).filter((key) => key !== 'regId') });
     return updated;
+  }
+  if (action === 'admin.payment.update') {
+    const trxId = normalizeTrxId(payload.trxId);
+    if (!isValidTrxId(trxId)) throw new Error('Enter a valid 11-digit transaction ID.');
+    const amount = Number(payload.amount);
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('Payment amount must be greater than zero.');
+    const { data, error } = await supabase.from('payments').update({ trx_id: trxId, amount }).eq('id', payload.paymentId).select().single();
+    if (error) {
+      if (isDuplicateTrxError(error)) throw new Error('This transaction ID has already been submitted. Enter the correct unique TRX ID.');
+      throw error;
+    }
+    await auditAdminAction('payment.details_updated', { payment_id: data.id });
+    return data;
+  }
+  if (action === 'admin.payment.review') {
+    if (!['verified', 'rejected'].includes(payload.status)) throw new Error('Choose Approve or Reject for this payment.');
+    const { data, error } = await supabase.from('payments').update({ status: payload.status }).eq('id', payload.paymentId).select().single();
+    if (error) throw error;
+    await auditAdminAction(payload.status === 'verified' ? 'payment.verified' : 'payment.rejected', { payment_id: data.id, application_id: data.application_id });
+    return data;
+  }
+  if (action === 'admin.payment.delete') {
+    const { data: payment, error: lookupError } = await supabase.from('payments').select('id, application_id, receipt_path').eq('id', payload.paymentId).single();
+    if (lookupError) throw lookupError;
+    const { error } = await supabase.from('payments').delete().eq('id', payment.id);
+    if (error) throw error;
+    if (payment.receipt_path) {
+      const { error: storageError } = await supabase.storage.from('receipts').remove([payment.receipt_path]);
+      if (storageError) console.warn('Payment was deleted, but its receipt file could not be removed:', storageError.message);
+    }
+    await auditAdminAction('payment.deleted', { payment_id: payment.id, application_id: payment.application_id });
+    return { success: true, paymentId: payment.id };
   }
   if (action === 'admin.admission.delete') { const result = await deleteOnlineAdmission(payload.regId); await auditAdminAction('application.deleted', { tracking_code: payload.regId }); return result; }
   if (action === 'admin.admissions.clear') { const { error } = await supabase.from('applications').delete().neq('id', ''); if (error) throw error; return { success: true }; }

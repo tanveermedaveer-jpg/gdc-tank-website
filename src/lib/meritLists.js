@@ -1,13 +1,13 @@
 import { jsPDF } from 'jspdf';
 import { supabase } from './supabase';
 import { auditAdminAction, createApplication, fetchApplications, fetchPublicMeritLists, submitPayment } from './supabaseData';
+import { isValidTrxId, normalizeTrxId, validateReceiptFile } from './paymentConfig';
 
 const ADMISSIONS_KEY = 'casdct_admissions';
 const PUBLISHED_LISTS_KEY = 'casdct_published_merit_lists';
 const LOCAL_FILES_DB_NAME = 'casdct-local-files';
 const LOCAL_FILES_STORE_NAME = 'files';
 const MERIT_LIST_SESSION = '2026-27';
-const MAX_RECEIPT_SIZE_BYTES = 5 * 1024 * 1024;
 const fileUrlCache = new Map();
 
 const createId = (prefix) => {
@@ -201,17 +201,13 @@ export const submitOnlineAdmission = async (payload) => {
 };
 
 export const submitAdmissionPayment = async (payload, receiptFile) => {
-  if (!receiptFile) throw new Error('A payment receipt file is required.');
-  if (receiptFile.size > MAX_RECEIPT_SIZE_BYTES) throw new Error('Receipt file must be 5 MB or smaller.');
-  if (!['image/jpeg', 'image/png', 'application/pdf'].includes(receiptFile.type)) {
-    throw new Error('Receipt must be a JPEG, PNG, or PDF file.');
-  }
-  const trxId = String(payload.trxId || '').trim();
-  if (!/^\d{11}$/.test(trxId)) throw new Error('Enter a valid 11-digit transaction ID before submitting payment details.');
+  validateReceiptFile(receiptFile);
+  const trxId = normalizeTrxId(payload.trxId);
+  if (!isValidTrxId(trxId)) throw new Error('Enter a valid 11-digit transaction ID before submitting payment details.');
   const amount = Number(payload.amount);
   if (!Number.isFinite(amount) || amount <= 0) throw new Error('Payment amount must be greater than zero.');
 
-  return submitPayment({ ...payload, trxId, amount }, receiptFile);
+  return submitPayment({ ...payload, trxId, amount, status: 'pending', feeVerified: false }, receiptFile);
 };
 
 export const fetchAdminAdmissions = async () => {

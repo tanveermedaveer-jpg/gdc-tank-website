@@ -24,6 +24,7 @@ import {
   compressImageFile 
 } from '../lib/adminApi';
 import { useLanguage } from '../context/LanguageContext';
+import { isValidTrxId, normalizeTrxId, validateReceiptFile } from '../lib/paymentConfig';
 
 export default function PaymentGateway() {
   const location = useLocation();
@@ -78,6 +79,7 @@ export default function PaymentGateway() {
   const [formError, setFormError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
+  const [accountConfirmed, setAccountConfirmed] = useState(false);
 
   // Confirmation Slip Modal State
   const [showSlip, setShowSlip] = useState(false);
@@ -108,7 +110,7 @@ export default function PaymentGateway() {
   };
 
   const handleCopyNumber = () => {
-    const number = paymentSettings.easypaisaNumber || '0345-9876543';
+    const number = paymentSettings.easypaisaNumber;
     navigator.clipboard.writeText(number.replace(/\D/g, '') || number);
     setIsCopied(true);
     setTimeout(() => setIsCopied(false), 2500);
@@ -118,13 +120,13 @@ export default function PaymentGateway() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!['image/jpeg', 'image/png', 'application/pdf'].includes(file.type)) {
-      setFormError(lang === 'ur' ? 'صرف تصویری فائل (JPG, PNG) یا PDF منتخب کریں۔' : 'Please select an image file (JPG, PNG) or PDF.');
-      return;
-    }
-
-    if (file.size > 5 * 1024 * 1024) {
-      setFormError(lang === 'ur' ? 'رسید فائل کا سائز 5 ایم بی سے کم ہونا چاہیے۔' : 'Receipt file size must be under 5 MB.');
+    try {
+      validateReceiptFile(file);
+    } catch (error) {
+      setFormError(error.message);
+      setReceiptFile(null);
+      setReceiptPreview('');
+      e.target.value = '';
       return;
     }
 
@@ -143,20 +145,25 @@ export default function PaymentGateway() {
     e.preventDefault();
     setFormError('');
 
-    const cleanTrx = trxId.trim();
+    const cleanTrx = normalizeTrxId(trxId);
     if (!cleanTrx) {
       setFormError(lang === 'ur' ? 'براہ کرم ایزی پیسہ ٹرانزیکشن آئی ڈی (TRX ID) درج کریں۔' : 'Please enter your EasyPaisa Transaction ID (TRX ID).');
       return;
     }
 
     // Typical EasyPaisa transaction IDs are 11 digits
-    if (!/^\d{11}$/.test(cleanTrx)) {
+    if (!isValidTrxId(cleanTrx)) {
       setFormError(lang === 'ur' ? 'براہ کرم درست 11 ہندسوں والی ٹرانزیکشن آئی ڈی درج کریں۔' : 'Please enter a valid 11-digit EasyPaisa TRX ID.');
       return;
     }
 
     if (!receiptFile) {
       setFormError(lang === 'ur' ? 'براہ کرم فیس کی رسید یا اسکرین شاٹ اپلوڈ کریں۔' : 'Please upload your payment receipt or screenshot.');
+      return;
+    }
+
+    if (!accountConfirmed) {
+      setFormError('Please confirm that you reviewed the official EasyPaisa account details before submitting.');
       return;
     }
 
@@ -171,7 +178,9 @@ export default function PaymentGateway() {
         amount: payableAmount,
         trxId: cleanTrx,
         notes: notes.trim(),
-        paymentMethod: 'EasyPaisa'
+        paymentMethod: 'EasyPaisa',
+        feeVerified: false,
+        paymentStatus: 'Pending Admin Verification'
       };
 
       await publicFileRequest('public.payment.submit', submissionPayload, receiptFile);
@@ -194,7 +203,7 @@ export default function PaymentGateway() {
       }
     } catch (err) {
       console.error('Payment verification submission error:', err);
-      setFormError(lang === 'ur' ? 'فیس کی تفصیلات جمع کرنے میں مسئلہ پیش آیا۔ براہ کرم دوبارہ کوشش کریں۔' : 'Error submitting payment details. Please try again.');
+      setFormError(err?.message || (lang === 'ur' ? 'فیس کی تفصیلات جمع کرنے میں مسئلہ پیش آیا۔ براہ کرم دوبارہ کوشش کریں۔' : 'Error submitting payment details. Please try again.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -460,7 +469,7 @@ export default function PaymentGateway() {
                 </span>
                 <span className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <CheckCircle className="w-4 h-4 text-[#00ba50]" />
-                  {paymentSettings.easypaisaTitle || 'GDC Tank Admission Fund'}
+                  {paymentSettings.easypaisaTitle}
                 </span>
               </div>
 
@@ -477,7 +486,7 @@ export default function PaymentGateway() {
 
                 <div className="flex items-center justify-between gap-3 mt-1.5">
                   <span className="text-xl sm:text-2xl font-black font-mono tracking-wider text-slate-900 dark:text-white">
-                    {paymentSettings.easypaisaNumber || '0345-9876543'}
+                    {paymentSettings.easypaisaNumber}
                   </span>
 
                   <button
@@ -592,10 +601,10 @@ export default function PaymentGateway() {
                   <input
                     type="text"
                     required
-                    maxLength={14}
+                    maxLength={11}
                     value={trxId}
                     onChange={(e) => {
-                      const val = e.target.value.replace(/[^0-9]/g, '');
+                      const val = normalizeTrxId(e.target.value);
                       setTrxId(val);
                     }}
                     placeholder={isUrdu ? 'مثال: 89412051234 (11 ہندسے)' : 'e.g., 89412051234 (11 digits)'}
@@ -688,6 +697,11 @@ export default function PaymentGateway() {
                 />
               </div>
 
+              <label className="flex items-start gap-2.5 rounded-xl border border-teal-200 bg-teal-50 p-3 text-xs leading-5 text-slate-700 dark:border-teal-900 dark:bg-teal-950/30 dark:text-slate-200">
+                <input type="checkbox" checked={accountConfirmed} onChange={(event) => setAccountConfirmed(event.target.checked)} className="mt-1 accent-teal-700" />
+                <span>I confirm that I reviewed the official EasyPaisa account details above. My submission will remain pending until Admin verification.</span>
+              </label>
+
               {/* 4. Action Button */}
               <div className="pt-2">
                 <button
@@ -760,7 +774,7 @@ export default function PaymentGateway() {
                 Official Admission Fee Deposit & Verification Slip
               </p>
               <span className="inline-block mt-2 bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 text-xs font-extrabold px-3 py-1 rounded-full border border-emerald-300 dark:border-emerald-800">
-                Status: Pending Verification by College Admin
+                Pending Admin Verification
               </span>
             </div>
 

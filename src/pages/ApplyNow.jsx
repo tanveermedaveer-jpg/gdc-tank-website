@@ -5,6 +5,7 @@ import {
   FileText, Globe, GraduationCap, ShieldCheck, UserRound, Wallet
 } from 'lucide-react';
 import { getPaymentSettings, publicFileRequest, subscribePaymentSettings } from '../lib/adminApi.js';
+import { isValidTrxId, normalizeTrxId } from '../lib/paymentConfig';
 
 const BS_PROGRAMS = [
   'BS Computer Science',
@@ -124,7 +125,7 @@ const translations = {
     method: 'Payment Method',
     easypaisa: 'EasyPaisa',
     transaction: 'Transaction ID (TRX ID)',
-    transactionPlaceholder: 'Enter 8-11 digit transaction ID',
+    transactionPlaceholder: 'Enter the 11-digit transaction ID, or leave it blank until payment submission.',
     transactionHelp: "If you've already paid, enter the transaction ID. Otherwise, leave it blank and continue to the payment portal after submitting.",
     account: 'Payment account',
     reviewIntro: 'Review your details. Use Edit to return to any step before submitting.',
@@ -151,7 +152,9 @@ const translations = {
     groupPhysical: 'Physical Sciences',
     groupMath: 'Mathematics',
     validationMarks: 'Obtained marks cannot be greater than total marks.',
-    validationTransaction: 'Enter a transaction ID with 8 to 11 digits, or leave it blank.',
+    validationTransaction: 'Enter the exact 11-digit transaction ID, or leave it blank.',
+    accountConfirmation: 'I confirm I reviewed the official EasyPaisa account details above and understand payment remains pending until Admin verification.',
+    accountConfirmationRequired: 'Confirm the official payment account and pending verification terms to continue.',
     required: 'Please complete the required fields in this step.'
   },
   ur: {
@@ -250,6 +253,7 @@ const ApplyNow = () => {
   const [submitError, setSubmitError] = useState('');
   const [formData, setFormData] = useState(createInitialFormData);
   const [language, setLanguage] = useState('en');
+  const [accountConfirmation, setAccountConfirmation] = useState(false);
   const [paymentSettings, setPaymentSettings] = useState(getPaymentSettings);
 
   useEffect(() => subscribePaymentSettings(setPaymentSettings), []);
@@ -257,6 +261,8 @@ const ApplyNow = () => {
   const isUrdu = language === 'ur';
   const isIntermediate = formData.programType.includes('Intermediate');
   const labels = translations[language];
+  const accountConfirmationText = labels.accountConfirmation || translations.en.accountConfirmation;
+  const accountConfirmationError = labels.accountConfirmationRequired || translations.en.accountConfirmationRequired;
   const payableAmount = Number(isIntermediate ? paymentSettings.interFee : paymentSettings.bsFee);
   const programs = isIntermediate ? INTERMEDIATE_PROGRAMS : BS_PROGRAMS;
   const studyGroups = isIntermediate
@@ -311,8 +317,12 @@ const ApplyNow = () => {
       }
     }
 
-    if (currentStep === 4 && formData.trxId.trim() && !/^\d{8,11}$/.test(formData.trxId.trim())) {
+    if (currentStep === 4 && formData.trxId.trim() && !isValidTrxId(formData.trxId)) {
       setSubmitError(labels.validationTransaction);
+      return;
+    }
+    if (currentStep === 4 && !accountConfirmation) {
+      setSubmitError(accountConfirmationError);
       return;
     }
 
@@ -332,6 +342,11 @@ const ApplyNow = () => {
       handleContinue();
       return;
     }
+    if (!accountConfirmation) {
+      setSubmitError(accountConfirmationError);
+      setCurrentStep(4);
+      return;
+    }
 
     setLoading(true);
     setSubmitError('');
@@ -340,7 +355,7 @@ const ApplyNow = () => {
     const studentId = `CASDCT-${new Date().getFullYear()}-${uuid.slice(0, 8).toUpperCase()}`;
     const marksObtained = Number(isIntermediate ? formData.matricMarks : formData.intermediateMarks);
     const marksTotal = Number(isIntermediate ? formData.matricTotal : formData.intermediateTotal);
-    const transactionId = formData.trxId.trim();
+    const transactionId = normalizeTrxId(formData.trxId);
     const applicant = {
       studentId,
       studentName: formData.studentName,
@@ -355,7 +370,8 @@ const ApplyNow = () => {
         ...formData,
         session: '2026-27',
         feeAmount: transactionId ? payableAmount : '',
-        paymentStatus: transactionId ? 'Payment submitted · pending verification' : 'Pending',
+        paymentStatus: 'Pending Admin Verification',
+        feeVerified: false,
         programLevel: isIntermediate ? 'Intermediate' : 'BS',
         marksObtained,
         marksTotal,
@@ -624,9 +640,10 @@ const ApplyNow = () => {
                         name="trxId"
                         type="text"
                         inputMode="numeric"
-                        pattern="[0-9]{8,11}"
+                        pattern="[0-9]{11}"
+                        maxLength={11}
                         value={formData.trxId}
-                        onChange={handleChange}
+                        onChange={(event) => setFormData((current) => ({ ...current, trxId: normalizeTrxId(event.target.value) }))}
                         placeholder={labels.transactionPlaceholder}
                         aria-describedby="transaction-help"
                       />
@@ -641,6 +658,10 @@ const ApplyNow = () => {
                     <p className="mt-1 text-sm font-semibold text-teal-700 dark:text-teal-300">{paymentSettings.easypaisaNumber}</p>
                     {paymentSettings.instructions && <p className="mt-2 text-xs leading-5 text-slate-500 dark:text-slate-400">{paymentSettings.instructions}</p>}
                   </div>
+                  <label className="flex items-start gap-3 rounded-xl border border-teal-200 bg-teal-50/70 p-4 text-xs leading-5 text-teal-950 dark:border-teal-900 dark:bg-teal-950/30 dark:text-teal-100">
+                    <input className="mt-0.5 h-4 w-4 shrink-0 accent-teal-700" type="checkbox" checked={accountConfirmation} onChange={(event) => setAccountConfirmation(event.target.checked)} required />
+                    <span>{accountConfirmationText}</span>
+                  </label>
                 </section>
               )}
 

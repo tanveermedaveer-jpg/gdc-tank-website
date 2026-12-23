@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+﻿import { useState, useEffect, useMemo, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { 
   Bell, Search, Users, Clock, Wallet, Check, X, Download, Play, Eye,
@@ -33,6 +33,7 @@ import { COLLEGE_ADDRESS, COLLEGE_PHONE } from '../lib/contactDetails';
 import { DEFAULT_HOME_CONTENT } from '../lib/siteContentDefaults';
 import { supabase } from '../lib/supabase';
 import { auditAdminAction } from '../lib/supabaseData';
+import { DEFAULT_PAYMENT_GATEWAY_SETTINGS, isValidTrxId, normalizeTrxId } from '../lib/paymentConfig';
 
 const isVideoMediaFile = (file) => {
   if (!file) return false;
@@ -409,7 +410,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
   const [facultyFormError, setFacultyFormError] = useState('');
   const [isSavingFaculty, setIsSavingFaculty] = useState(false);
 
-  // 2. Media Moderation List State (starts completely empty — no demo data)
+  // 2. Media Moderation List State (starts completely empty â€” no demo data)
   const [mediaUploads, setMediaUploads] = useState([]);
   const [previewMedia, setPreviewMedia] = useState(null);
 
@@ -455,11 +456,11 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
   const [accountSaving, setAccountSaving] = useState(false);
 
   // Payment Gateway & Fee Settings State
-  const [easypaisaTitle, setEasypaisaTitle] = useState('GDC Tank Admission Fund');
-  const [easypaisaNumber, setEasypaisaNumber] = useState('0345-9876543');
-  const [interFee, setInterFee] = useState(300);
-  const [bsFee, setBsFee] = useState(500);
-  const [paymentNotice, setPaymentNotice] = useState('Please transfer the exact application processing fee via EasyPaisa App or *786# to the official college account above. After payment, enter your 11-digit TRX ID and upload a clear screenshot of the payment receipt slip for instant administrative verification.');
+  const [easypaisaTitle, setEasypaisaTitle] = useState(DEFAULT_PAYMENT_GATEWAY_SETTINGS.easypaisaTitle);
+  const [easypaisaNumber, setEasypaisaNumber] = useState(DEFAULT_PAYMENT_GATEWAY_SETTINGS.easypaisaNumber);
+  const [interFee, setInterFee] = useState(DEFAULT_PAYMENT_GATEWAY_SETTINGS.interFee);
+  const [bsFee, setBsFee] = useState(DEFAULT_PAYMENT_GATEWAY_SETTINGS.bsFee);
+  const [paymentNotice, setPaymentNotice] = useState(DEFAULT_PAYMENT_GATEWAY_SETTINGS.instructions);
   const [isSavingPaymentSettings, setIsSavingPaymentSettings] = useState(false);
   const [paymentSettingsSaved, setPaymentSettingsSaved] = useState(false);
   const settingsFormRef = useRef(null);
@@ -786,42 +787,43 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
 
   const handleSaveFeeDetails = async (admission) => {
     const draft = feeEditDrafts[admission.regId];
-    if (!draft) {
-      showToast('There are no unsaved payment details.', 'error');
-      return;
-    }
+    if (!draft) return showToast('There are no unsaved payment details.', 'error');
+    if (!admission.paymentId) return showToast('No submitted payment row is available to update.', 'error');
     const feeAmount = String(draft.feeAmount ?? '').trim();
-    if (feeAmount && (!Number.isFinite(Number(feeAmount)) || Number(feeAmount) < 0)) {
-      showToast('Fee amount must be a non-negative number.', 'error');
-      return;
-    }
-    const updated = await updateAdmission(admission.regId, {
-      trxId: String(draft.trxId || '').trim(),
-      paymentMethod: String(draft.paymentMethod || '').trim(),
-      feeAmount: feeAmount ? Number(feeAmount) : ''
-    });
-    if (updated) showToast(`Saved payment details for ${admission.fullName}.`, 'success');
-  };
-
-  const handleToggleFeeVerification = async (admission) => {
-    const feeVerified = admission.feeVerified !== true;
-    const paymentStatus = feeVerified
-      ? `Payment verified${admission.paymentMethod ? ` · ${admission.paymentMethod}` : ''}`
-      : admission.trxId || admission.feeSlipUrl || admission.feeSlipName
-        ? 'Payment submitted · pending verification'
-        : 'Pending';
-    const verified = await updateAdmission(admission.regId, {
-      feeVerified,
-      paymentStatus
-    });
-    if (verified) {
-      showToast(
-        admission.feeVerified === true ? 'Payment marked as pending verification.' : 'Payment verified successfully.',
-        'success'
-      );
+    if (feeAmount && (!Number.isFinite(Number(feeAmount)) || Number(feeAmount) <= 0)) return showToast('Fee amount must be greater than zero.', 'error');
+    const trxId = normalizeTrxId(draft.trxId);
+    if (!isValidTrxId(trxId)) return showToast('Enter a valid 11-digit TRX ID.', 'error');
+    try {
+      await adminRequest('admin.payment.update', { paymentId: admission.paymentId, trxId, amount: feeAmount ? Number(feeAmount) : admission.feeAmount });
+      setAdmissions(current => current.map(item => item.paymentId === admission.paymentId ? { ...item, trxId, feeAmount: feeAmount ? Number(feeAmount) : item.feeAmount, trxDuplicate: false } : item));
+      setFeeEditDrafts(current => { const next = { ...current }; delete next[admission.regId]; return next; });
+      showToast(`Saved payment details for ${admission.fullName}.`, 'success');
+    } catch (error) {
+      showToast(error.message || 'Unable to save payment details.', 'error');
     }
   };
 
+  const handleReviewFeePayment = async (admission, status) => {
+    if (!admission.paymentId) return showToast('No submitted payment is available to review.', 'error');
+    try {
+      await adminRequest('admin.payment.review', { paymentId: admission.paymentId, status });
+      setAdmissions(current => current.map(item => item.paymentId === admission.paymentId ? { ...item, paymentStatus: status, feeVerified: status === 'verified' } : item));
+      showToast(status === 'verified' ? 'Payment approved and verified.' : 'Payment rejected.', 'success');
+    } catch (error) {
+      showToast(error.message || 'Unable to update payment review status.', 'error');
+    }
+  };
+
+  const handleDeleteFeePayment = async (admission) => {
+    if (!admission.paymentId || !window.confirm(`Delete the submitted fee record for ${admission.fullName}?`)) return;
+    try {
+      await adminRequest('admin.payment.delete', { paymentId: admission.paymentId });
+      setAdmissions(current => current.map(item => item.paymentId === admission.paymentId ? { ...item, paymentId: null, paymentStatus: null, feeVerified: false, trxId: '', feeAmount: '', feeSlipPath: '', feeSlipUrl: '' } : item));
+      showToast('Fee record and receipt deleted.', 'success');
+    } catch (error) {
+      showToast(error.message || 'Unable to delete fee record.', 'error');
+    }
+  };
   // Action: Approve Admission
   const handleApproveAdmission = async (regId) => {
     const updated = await updateAdmission(regId, { status: 'approved' });
@@ -905,7 +907,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
     }
   };
 
-  // Action: Reject / Delete Media — permanently removes the item from the list
+  // Action: Reject / Delete Media â€” permanently removes the item from the list
   const handleRejectMedia = async (mediaId) => {
     const item = mediaUploads.find(m => m.id === mediaId);
     try {
@@ -1360,7 +1362,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
               </div>
             </div>
             <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl p-4 mb-5 text-sm text-rose-800 dark:text-rose-300 font-semibold">
-              ⚠️ All <strong>{admissions.length}</strong> admission record{admissions.length !== 1 ? 's' : ''} will be permanently deleted from the system. This will also reset the merit list and fee statistics.
+              âš ï¸ All <strong>{admissions.length}</strong> admission record{admissions.length !== 1 ? 's' : ''} will be permanently deleted from the system. This will also reset the merit list and fee statistics.
             </div>
             <div className="flex items-center justify-end gap-3">
               <button
@@ -1395,7 +1397,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
               <X className="w-6 h-6" />
             </button>
             <h3 className="text-xl font-bold mb-1 text-slate-900 dark:text-white">{previewMedia.title}</h3>
-            <p className="text-xs text-slate-500 mb-4">{previewMedia.uploadedBy} • {previewMedia.size} • {previewMedia.uploadedTime}</p>
+            <p className="text-xs text-slate-500 mb-4">{previewMedia.uploadedBy} â€¢ {previewMedia.size} â€¢ {previewMedia.uploadedTime}</p>
             
             <div className="rounded-xl overflow-hidden bg-black flex items-center justify-center max-h-96 mb-6">
               {previewMedia.type === 'video' ? (
@@ -1663,7 +1665,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
             </div>
           )}
           {isLoadingAdminData && (
-            <p role="status" className="text-sm text-slate-500">Loading local dashboard records…</p>
+            <p role="status" className="text-sm text-slate-500">Loading local dashboard recordsâ€¦</p>
           )}
           {/* Dashboard overview and admissions management */}
           {(activeTab === 'admissions' || activeTab === 'dashboard') && (
@@ -1777,7 +1779,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                                 <div key={item.program}>
                                   <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                                     <span className="font-semibold text-slate-700 dark:text-slate-200">{item.program}</span>
-                                    <span className="text-slate-500 dark:text-slate-400">Collected {formatDashboardAmount(item.collected)} · Pending {formatDashboardAmount(item.pending)}</span>
+                                    <span className="text-slate-500 dark:text-slate-400">Collected {formatDashboardAmount(item.collected)} Â· Pending {formatDashboardAmount(item.pending)}</span>
                                   </div>
                                   <div className="flex h-3 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800" role="img" aria-label={`${item.program}: ${formatDashboardAmount(item.collected)} collected, ${formatDashboardAmount(item.pending)} pending`}>
                                     <span className="h-full bg-emerald-600" style={{ width: `${(item.collected / maxAmount) * 100}%` }} />
@@ -1932,7 +1934,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                     </p>
                     <button type="submit" disabled={isPublishingMerit || !meritPublishProgram || !meritPublishCandidates.length} className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-5 py-3 text-xs font-bold text-white shadow-sm hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50">
                       <FileUp className="h-4 w-4" />
-                      {isPublishingMerit ? 'Generating PDF & publishing…' : 'Generate & Publish PDF'}
+                      {isPublishingMerit ? 'Generating PDF & publishingâ€¦' : 'Generate & Publish PDF'}
                     </button>
                   </div>
                 </form>
@@ -1949,7 +1951,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                         <div key={list.id} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700">
                           <a href={list.pdf_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 px-3 py-2 text-[11px] font-semibold text-slate-700 hover:text-teal-800 dark:text-slate-300 dark:hover:text-teal-300">
                             <FileText className="h-3.5 w-3.5" />
-                            {list.program} · Round {list.round_number}
+                            {list.program} Â· Round {list.round_number}
                           </a>
                           <button
                             type="button"
@@ -2153,17 +2155,17 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                             <td className="py-4 px-6 whitespace-nowrap">
                               {st.feeVerified === true ? (
                                 <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                                  <div className="w-4 h-4 rounded-full bg-emerald-600 text-white flex items-center justify-center text-[10px]">✓</div>
-                                  <span>Payment verified{st.paymentMethod ? ` · ${st.paymentMethod}` : ''}</span>
+                                  <div className="w-4 h-4 rounded-full bg-emerald-600 text-white flex items-center justify-center text-[10px]">âœ“</div>
+                                  <span>Payment verified{st.paymentMethod ? ` Â· ${st.paymentMethod}` : ''}</span>
                                 </div>
                               ) : st.trxId || st.feeSlipPath || st.feeSlipName ? (
                                 <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
-                                  <div className="w-4 h-4 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center text-[10px]">⏱</div>
-                                  <span>Payment submitted · pending verification</span>
+                                  <div className="w-4 h-4 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center text-[10px]">â±</div>
+                                  <span>Payment submitted Â· pending verification</span>
                                 </div>
                               ) : (
                                 <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
-                                  <div className="w-4 h-4 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center text-[10px]">⏱</div>
+                                  <div className="w-4 h-4 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center text-[10px]">â±</div>
                                   <span>Pending</span>
                                 </div>
                               )}
@@ -2262,7 +2264,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                             className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:cursor-wait disabled:opacity-60 dark:border-rose-900 dark:text-rose-300 dark:hover:bg-rose-950/40"
                           >
                             {deletingFacultyId === member.id ? <RefreshCw className="mr-1 inline h-3.5 w-3.5 animate-spin" /> : <Trash2 className="mr-1 inline h-3.5 w-3.5" />}
-                            {deletingFacultyId === member.id ? 'Deleting…' : 'Delete'}
+                            {deletingFacultyId === member.id ? 'Deletingâ€¦' : 'Delete'}
                           </button>
                         </div>
                       </div>
@@ -2346,7 +2348,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                     <div className="flex justify-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
                       <button type="button" onClick={closeFacultyForm} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-600 dark:border-slate-700 dark:text-slate-300">Cancel</button>
                       <button type="submit" disabled={isSavingFaculty} className="rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-60">
-                        {isSavingFaculty ? 'Saving…' : 'Save Profile'}
+                        {isSavingFaculty ? 'Savingâ€¦' : 'Save Profile'}
                       </button>
                     </div>
                   </form>
@@ -2437,7 +2439,9 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                             <input
                               aria-label={`Transaction ID for ${st.fullName}`}
                               value={draft.trxId ?? st.trxId ?? ''}
-                              onChange={(event) => updateFeeDraft(st.regId, 'trxId', event.target.value)}
+                              maxLength={11}
+                              inputMode="numeric"
+                              onChange={(event) => updateFeeDraft(st.regId, 'trxId', normalizeTrxId(event.target.value))}
                               className="w-36 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
                             />
                             {st.trxDuplicate && <span className="mt-1 inline-block rounded bg-red-100 px-2 py-1 text-[10px] font-extrabold uppercase text-red-700 dark:bg-red-950/50 dark:text-red-300">Duplicate TRX ID</span>}
@@ -2449,7 +2453,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                           </td>
                           <td className="p-3">
                             <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${st.feeVerified === true ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'}`}>
-                              {st.feeVerified === true ? 'Verified' : 'Pending'}
+                              {st.feeVerified === true ? 'Verified' : st.paymentStatus === 'rejected' ? 'Rejected' : 'Pending Admin Verification'}
                             </span>
                           </td>
                           <td className="p-3">
@@ -2464,18 +2468,16 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                               <button
                                 type="button"
                                 onClick={() => handleSaveFeeDetails(st)}
-                                disabled={!feeEditDrafts[st.regId]}
+                                disabled={!feeEditDrafts[st.regId] || !st.paymentId}
                                 className="rounded-lg bg-slate-700 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 Save details
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => handleToggleFeeVerification(st)}
-                                className={`rounded-lg px-2.5 py-1.5 text-xs font-bold text-white ${st.feeVerified === true ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700'}`}
-                              >
-                                {st.feeVerified === true ? 'Unverify payment' : 'Verify payment'}
-                              </button>
+                              <div className="flex flex-wrap gap-2">
+                                <button type="button" disabled={!st.paymentId} onClick={() => handleReviewFeePayment(st, 'verified')} className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50">Approve</button>
+                                <button type="button" disabled={!st.paymentId} onClick={() => handleReviewFeePayment(st, 'rejected')} className="rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50">Reject</button>
+                                <button type="button" disabled={!st.paymentId} onClick={() => handleDeleteFeePayment(st)} className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50">Delete</button>
+                              </div>
                             </div>
                           </td>
                         </tr>
@@ -2590,7 +2592,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                               {adminUploadFile.size > 1024 * 1024
                                 ? `${(adminUploadFile.size / (1024 * 1024)).toFixed(1)} MB`
                                 : `${Math.max(1, Math.round(adminUploadFile.size / 1024))} KB`}
-                              {' · '}Click to replace
+                              {' Â· '}Click to replace
                             </span>
                           </>
                         ) : (
@@ -2690,7 +2692,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                             )}
                           </div>
                           <h4 className="font-bold text-slate-900 dark:text-white text-sm">{media.title}</h4>
-                          <p className="text-xs text-slate-500 mt-1">{media.uploadedBy} • {media.size || 'Media'} • {media.uploadedTime || 'Recent'}</p>
+                          <p className="text-xs text-slate-500 mt-1">{media.uploadedBy} â€¢ {media.size || 'Media'} â€¢ {media.uploadedTime || 'Recent'}</p>
                           {media.desc && <p className="text-xs text-slate-400 italic mt-1 line-clamp-2">"{media.desc}"</p>}
                           
                           {/* Admin Category Selection Dropdown */}
@@ -2819,7 +2821,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                       className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <FileUp className="h-4 w-4" />
-                      {isUploadingCircular ? 'Publishing…' : 'Publish Circular'}
+                      {isUploadingCircular ? 'Publishingâ€¦' : 'Publish Circular'}
                     </button>
                   </div>
                 </form>
@@ -2829,7 +2831,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-4 dark:border-slate-800">
                   <div>
                     <h3 className="font-bold text-slate-900 dark:text-white">Published Examination Circulars</h3>
-                    <p className="mt-1 text-xs text-slate-500">Files appear on this browser profile’s public Examination page.</p>
+                    <p className="mt-1 text-xs text-slate-500">Files appear on this browser profileâ€™s public Examination page.</p>
                   </div>
                   <button
                     type="button"
@@ -2843,7 +2845,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                 </div>
 
                 {circularsLoading ? (
-                  <p role="status" className="p-6 text-sm text-slate-500">Loading circulars…</p>
+                  <p role="status" className="p-6 text-sm text-slate-500">Loading circularsâ€¦</p>
                 ) : circularsError ? (
                   <div role="alert" className="p-6 text-sm text-rose-700">
                     <p>Unable to load examination circulars: {circularsError}</p>
@@ -2917,7 +2919,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                   <label className="text-xs font-bold text-slate-600 dark:text-slate-300 sm:col-span-2">New Password (optional)<input type="password" autoComplete="new-password" minLength={8} className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-white" value={accountPassword} onChange={(event) => setAccountPassword(event.target.value)} placeholder="Leave blank to keep the current password" /></label>
                 </div>
                 {accountNotice && <p className="mt-4 text-sm text-teal-700 dark:text-teal-300" role="status">{accountNotice}</p>}
-                <button disabled={accountSaving} className="mt-5 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-60">{accountSaving ? 'Saving…' : 'Save Account Settings'}</button>
+                <button disabled={accountSaving} className="mt-5 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-60">{accountSaving ? 'Savingâ€¦' : 'Save Account Settings'}</button>
               </form>
               
               {/* Institutional & Admin Credentials Form Card */}
@@ -2943,10 +2945,10 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                 )}
 
                 <form ref={settingsFormRef} onSubmit={handleSaveSettings} className="space-y-6">
-                  {/* 🏫 Principal & Campus Contact Settings Card */}
+                  {/* ðŸ« Principal & Campus Contact Settings Card */}
                   <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 p-5 sm:p-6 space-y-5">
                     <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                      🏫 Principal & Campus Contact Settings
+                      ðŸ« Principal & Campus Contact Settings
                     </h3>
 
                     {/* Principal Name */}
@@ -3002,7 +3004,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                 </form>
               </div>
 
-              {/* 💳 Payment Gateway & Fee Management Card */}
+              {/* ðŸ’³ Payment Gateway & Fee Management Card */}
               <div className="rounded-2xl border-2 border-emerald-500/30 bg-gradient-to-br from-emerald-50/50 via-teal-50/30 to-white dark:from-emerald-950/20 dark:via-teal-950/10 dark:to-slate-900 p-6 sm:p-8 shadow-sm space-y-6">
                 
                 {/* Card Header */}
@@ -3014,7 +3016,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
-                          💳 Payment Gateway & Fee Management
+                          ðŸ’³ Payment Gateway & Fee Management
                         </h3>
                         <span className="bg-[#00ba50]/15 text-[#00ba50] text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full border border-[#00ba50]/30">
                           EasyPaisa Live
@@ -3061,7 +3063,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                           required
                           value={easypaisaTitle}
                           onChange={(e) => setEasypaisaTitle(e.target.value)}
-                          placeholder="e.g., GDC Tank Admission Fund"
+                          placeholder={DEFAULT_PAYMENT_GATEWAY_SETTINGS.easypaisaTitle}
                           className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500/20"
                         />
                         <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 block">Account holder name displayed to students.</span>
@@ -3075,7 +3077,7 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                           required
                           value={easypaisaNumber}
                           onChange={(e) => setEasypaisaNumber(e.target.value)}
-                          placeholder="e.g., 0345-9876543"
+                          placeholder={DEFAULT_PAYMENT_GATEWAY_SETTINGS.easypaisaNumber}
                           className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-900 dark:text-white font-mono outline-none focus:ring-2 focus:ring-emerald-500/20"
                         />
                         <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 block">Official mobile wallet number students transfer to.</span>
@@ -3163,11 +3165,11 @@ export default function AdminDashboard({ darkMode: propDarkMode, setDarkMode: pr
                 </div>
               </div>
 
-              {/* 📊 Homepage Headline & Statistics Form Card */}
+              {/* ðŸ“Š Homepage Headline & Statistics Form Card */}
               <form onSubmit={handleSaveHomeContent} className="rounded-2xl border border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900 shadow-sm overflow-hidden space-y-6">
                 <div className="bg-gradient-to-r from-slate-50 to-white dark:from-slate-800/60 dark:to-slate-900 px-6 py-5 border-b border-slate-100 dark:border-slate-800">
                   <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                    📊 Homepage Headline & Statistics
+                    ðŸ“Š Homepage Headline & Statistics
                   </h2>
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Manage hero section headline, subtitle, and counter statistics displayed on the homepage.</p>
                 </div>

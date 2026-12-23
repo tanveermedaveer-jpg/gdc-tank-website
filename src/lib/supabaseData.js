@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { isDuplicateTrxError, isValidTrxId, normalizeTrxId, validateReceiptFile } from './paymentConfig';
 
 const throwIfError = ({ data, error }) => { if (error) throw error; return data; };
 const levelFor = (value) => { const normalized = String(value).toLowerCase().replace(/[^a-z]/g, ''); return normalized.includes('bs') ? 'BS' : normalized.includes('ics') ? 'ICS' : normalized.startsWith('fa') ? 'FA' : 'F.Sc'; };
@@ -11,27 +12,33 @@ export const createApplication = async (payload) => {
   const name = String(payload.studentName || payload.applicant_name || '').trim();
   const email = String(payload.email || '').trim();
   const program = String(payload.program || payload.studyGroup || payload.programType || '').trim();
-  const { error } = await supabase.from('applications').insert({ id: databaseId, applicant_name: name, email, program, level: levelFor(payload.programType || program), tracking_code: trackingCode, status: 'pending', payload });
+  const safePayload = { ...payload, feeVerified: false, paymentStatus: 'Pending Admin Verification' };
+  const { error } = await supabase.from('applications').insert({ id: databaseId, applicant_name: name, email, program, level: levelFor(payload.programType || program), tracking_code: trackingCode, status: 'pending', payload: safePayload });
   if (error) throw error;
   return { success: true, regId: trackingCode, applicationId: trackingCode, applicationDbId: databaseId };
 };
 export const submitPayment = async (payload, file) => {
-  if (!file) throw new Error('A payment receipt file is required.');
-  if (!['image/jpeg', 'image/png', 'application/pdf'].includes(file.type)) throw new Error('Receipt must be a JPEG, PNG, or PDF file.');
-  if (file.size > 5 * 1024 * 1024) throw new Error('Receipt file must be 5 MB or smaller.');
-  const trxId = String(payload.trxId || '').trim();
-  if (!/^\d{11}$/.test(trxId)) throw new Error('Enter a valid 11-digit transaction ID.');
+  validateReceiptFile(file);
+  const trxId = normalizeTrxId(payload.trxId);
+  if (!isValidTrxId(trxId)) throw new Error('Enter a valid 11-digit transaction ID.');
+  const amount = Number(payload.amount);
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error('Payment amount must be greater than zero.');
   const applicationId = payload.applicationDbId;
   if (!applicationId) throw new Error('Application reference is missing. Return to your submitted application and reopen payment.');
   const possibleDuplicate = await supabase.from('payments').select('id').eq('trx_id', trxId).limit(1);
-  if (!possibleDuplicate.error && possibleDuplicate.data?.length) throw new Error('This transaction ID has already been submitted.');
+  if (possibleDuplicate.error && possibleDuplicate.error.code !== '42501') throw possibleDuplicate.error;
+  if (possibleDuplicate.data?.length) throw new Error('This transaction ID has already been submitted. Enter a different TRX ID.');
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
   const path = `${applicationId}/${Date.now()}-${safeName}`;
   const uploaded = await supabase.storage.from('receipts').upload(path, file, { contentType: file.type, upsert: false });
   if (uploaded.error) throw uploaded.error;
-  const { error } = await supabase.from('payments').insert({ application_id: applicationId, amount: Number(payload.amount), trx_id: trxId, receipt_path: path, remarks: payload.notes || null, status: 'pending' });
-  if (error) { await supabase.storage.from('receipts').remove([path]); throw error; }
-  return { success: true, receiptPath: path };
+  const { error } = await supabase.from('payments').insert({ application_id: applicationId, amount, trx_id: trxId, receipt_path: path, remarks: payload.notes || null, status: 'pending' });
+  if (error) {
+    await supabase.storage.from('receipts').remove([path]);
+    if (isDuplicateTrxError(error)) throw new Error('This transaction ID has already been submitted. Enter a different TRX ID.');
+    throw error;
+  }
+  return { success: true, receiptPath: path, trxId, status: 'pending' };
 };
 
 export const fetchPublicNotices = () => supabase.from('notices').select('*').eq('is_published', true).order('created_at', { ascending: false }).then(throwIfError);

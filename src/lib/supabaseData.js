@@ -42,6 +42,13 @@ export const submitPayment = async (payload, file) => {
 };
 
 export const fetchPublicNotices = () => supabase.from('notices').select('*').eq('is_published', true).order('created_at', { ascending: false }).then(throwIfError);
+export const fetchPublicCirculars = async () => {
+  const rows = throwIfError(await supabase.from('circulars').select('*').order('created_at', { ascending: false }));
+  return Promise.all(rows.map(async (row) => ({
+    ...row,
+    public_url: row.file_path ? (await supabase.storage.from('circulars').createSignedUrl(row.file_path, 3600)).data?.signedUrl || '' : ''
+  })));
+};
 export const fetchPublicFaculty = async () => {
   const rows = throwIfError(await supabase.from('faculty_members').select('*').eq('is_active', true).order('created_at', { ascending: true }));
   return Promise.all(rows.map(async (row) => ({ ...row, photo_url: row.photo_path ? (await supabase.storage.from('gallery').createSignedUrl(row.photo_path, 3600)).data?.signedUrl || '' : '' })));

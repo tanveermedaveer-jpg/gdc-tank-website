@@ -5,7 +5,6 @@ import {
   FileText, Globe, GraduationCap, ShieldCheck, UserRound, Wallet
 } from 'lucide-react';
 import { getPaymentSettings, publicFileRequest, subscribePaymentSettings } from '../lib/adminApi.js';
-import { isValidTrxId, normalizeTrxId } from '../lib/paymentConfig';
 
 const BS_PROGRAMS = [
   'BS Computer Science',
@@ -253,7 +252,6 @@ const ApplyNow = () => {
   const [submitError, setSubmitError] = useState('');
   const [formData, setFormData] = useState(createInitialFormData);
   const [language, setLanguage] = useState('en');
-  const [accountConfirmation, setAccountConfirmation] = useState(false);
   const [paymentSettings, setPaymentSettings] = useState(getPaymentSettings);
 
   useEffect(() => subscribePaymentSettings(setPaymentSettings), []);
@@ -261,8 +259,6 @@ const ApplyNow = () => {
   const isUrdu = language === 'ur';
   const isIntermediate = formData.programType.includes('Intermediate');
   const labels = translations[language];
-  const accountConfirmationText = labels.accountConfirmation || translations.en.accountConfirmation;
-  const accountConfirmationError = labels.accountConfirmationRequired || translations.en.accountConfirmationRequired;
   const payableAmount = Number(isIntermediate ? paymentSettings.interFee : paymentSettings.bsFee);
   const programs = isIntermediate ? INTERMEDIATE_PROGRAMS : BS_PROGRAMS;
   const studyGroups = isIntermediate
@@ -317,15 +313,6 @@ const ApplyNow = () => {
       }
     }
 
-    if (currentStep === 4 && formData.trxId.trim() && !isValidTrxId(formData.trxId)) {
-      setSubmitError(labels.validationTransaction);
-      return;
-    }
-    if (currentStep === 4 && !accountConfirmation) {
-      setSubmitError(accountConfirmationError);
-      return;
-    }
-
     setCurrentStep((step) => Math.min(step + 1, 5));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -342,12 +329,6 @@ const ApplyNow = () => {
       handleContinue();
       return;
     }
-    if (!accountConfirmation) {
-      setSubmitError(accountConfirmationError);
-      setCurrentStep(4);
-      return;
-    }
-
     setLoading(true);
     setSubmitError('');
 
@@ -355,13 +336,12 @@ const ApplyNow = () => {
     const studentId = `CASDCT-${new Date().getFullYear()}-${uuid.slice(0, 8).toUpperCase()}`;
     const marksObtained = Number(isIntermediate ? formData.matricMarks : formData.intermediateMarks);
     const marksTotal = Number(isIntermediate ? formData.matricTotal : formData.intermediateTotal);
-    const transactionId = normalizeTrxId(formData.trxId);
     const applicant = {
       studentId,
       studentName: formData.studentName,
       program: formData.program || formData.programType,
       programType: formData.programType,
-      trxId: transactionId
+      trxId: ''
     };
 
     try {
@@ -369,7 +349,7 @@ const ApplyNow = () => {
         applicationId: studentId,
         ...formData,
         session: '2026-27',
-        feeAmount: transactionId ? payableAmount : '',
+        feeAmount: '',
         paymentStatus: 'Pending Admin Verification',
         feeVerified: false,
         programLevel: isIntermediate ? 'Intermediate' : 'BS',
@@ -377,7 +357,9 @@ const ApplyNow = () => {
         marksTotal,
         quota: formData.quota
       });
+      applicant.studentId = applicationResult.regId || applicationResult.applicationId || applicant.studentId;
       applicant.applicationDbId = applicationResult.applicationDbId;
+      applicant.regId = applicationResult.regId || applicant.studentId;
 
       try {
         sessionStorage.setItem('casdct_current_applicant', JSON.stringify(applicant));
@@ -626,42 +608,9 @@ const ApplyNow = () => {
                     <p className="mt-1 text-[10px] text-teal-100">{isIntermediate ? labels.intermediateLevel : labels.bsLevel}</p>
                   </div>
 
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <label className={labelClass}>
-                      {labels.method}
-                      <select name="paymentMethod" value={formData.paymentMethod} onChange={handleChange} className={fieldClass} required>
-                        <option value="EasyPaisa">{labels.easypaisa}</option>
-                      </select>
-                    </label>
-                    <label className={labelClass}>
-                      {labels.transaction}
-                      <input
-                        className={fieldClass}
-                        name="trxId"
-                        type="text"
-                        inputMode="numeric"
-                        pattern="[0-9]{11}"
-                        maxLength={11}
-                        value={formData.trxId}
-                        onChange={(event) => setFormData((current) => ({ ...current, trxId: normalizeTrxId(event.target.value) }))}
-                        placeholder={labels.transactionPlaceholder}
-                        aria-describedby="transaction-help"
-                      />
-                    </label>
-                  </div>
-                  <p id="transaction-help" className="rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
-                    {labels.transactionHelp}
+                  <p className="rounded-xl border border-teal-100 bg-teal-50 px-4 py-3 text-xs leading-5 text-teal-900 dark:border-teal-900 dark:bg-teal-950/30 dark:text-teal-200">
+                    Submit your application first. On the next step, you will transfer the fee, enter the 11-digit TRX ID, upload your receipt, and confirm the official EasyPaisa account details.
                   </p>
-                  <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
-                    <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{labels.account}</p>
-                    <p className="mt-1 text-sm font-bold text-slate-800 dark:text-white">{paymentSettings.easypaisaTitle}</p>
-                    <p className="mt-1 text-sm font-semibold text-teal-700 dark:text-teal-300">{paymentSettings.easypaisaNumber}</p>
-                    {paymentSettings.instructions && <p className="mt-2 text-xs leading-5 text-slate-500 dark:text-slate-400">{paymentSettings.instructions}</p>}
-                  </div>
-                  <label className="flex items-start gap-3 rounded-xl border border-teal-200 bg-teal-50/70 p-4 text-xs leading-5 text-teal-950 dark:border-teal-900 dark:bg-teal-950/30 dark:text-teal-100">
-                    <input className="mt-0.5 h-4 w-4 shrink-0 accent-teal-700" type="checkbox" checked={accountConfirmation} onChange={(event) => setAccountConfirmation(event.target.checked)} required />
-                    <span>{accountConfirmationText}</span>
-                  </label>
                 </section>
               )}
 
@@ -695,8 +644,6 @@ const ApplyNow = () => {
                   ])}
                   {renderSummarySection(4, labels.feeSummary, [
                     [labels.feeLabel, formatAmount(payableAmount)],
-                    [labels.method, labels.easypaisa],
-                    [labels.transaction, formData.trxId || labels.noValue],
                     [labels.sessionLabel, '2026-27']
                   ])}
                 </div>

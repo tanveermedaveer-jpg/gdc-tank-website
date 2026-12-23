@@ -49,14 +49,15 @@ export default function PaymentGateway() {
       }
     })();
 
-    const initialId = navState.studentId || navState.regId || stored.studentId || stored.regId || ('CASDCT-' + Math.floor(100000 + Math.random() * 900000));
+    const applicationDbId = navState.applicationDbId || stored.applicationDbId || '';
+    const initialId = applicationDbId ? (navState.studentId || navState.regId || navState.applicationId || stored.studentId || stored.regId || stored.applicationId || '') : '';
     const initialName = navState.studentName || navState.name || stored.studentName || stored.name || 'Hamza Tariq';
     const initialProgram = navState.program || stored.program || 'BS Computer Science';
     const isBs = initialProgram.toLowerCase().includes('bs');
 
     return {
       studentId: initialId,
-      applicationDbId: navState.applicationDbId || stored.applicationDbId || '',
+      applicationDbId,
       studentName: initialName,
       program: initialProgram,
       isBs: isBs
@@ -368,12 +369,9 @@ export default function PaymentGateway() {
                     {isUrdu ? 'درخواست / اسٹوڈنٹ آئی ڈی' : 'Application / Tracking ID'}
                   </span>
                   <span className="text-base font-mono font-bold text-teal-700 dark:text-teal-400 tracking-wider">
-                    {applicant.studentId}
+                    {applicant.studentId || 'Application reference unavailable'}
                   </span>
                 </div>
-                <span className="text-[10px] font-semibold text-slate-400 bg-white dark:bg-slate-900 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700">
-                  Auto-Gen
-                </span>
               </div>
 
               {/* Program & Major Selection */}
@@ -590,6 +588,11 @@ export default function PaymentGateway() {
               </div>
             )}
 
+            {!applicant.applicationDbId && (
+              <p role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-semibold text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
+                A persisted application reference is required before payment can be submitted. Start or reopen your application at <Link className="underline" to="/apply">Online Admission</Link>.
+              </p>
+            )}
             <form onSubmit={handleSubmit} className="mt-5 space-y-4">
               
               {/* 1. TRX ID Input Field */}
@@ -706,7 +709,7 @@ export default function PaymentGateway() {
               <div className="pt-2">
                 <button
                   type="submit"
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || !applicant.applicationDbId || !applicant.studentId}
                   className="w-full bg-gradient-to-r from-teal-700 via-teal-600 to-emerald-600 hover:from-teal-800 hover:to-emerald-700 text-white font-bold py-3.5 px-6 rounded-2xl text-sm uppercase tracking-wider transition-all duration-200 shadow-lg shadow-teal-700/25 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
                 >
                   {isSubmitting ? (
